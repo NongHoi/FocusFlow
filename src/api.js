@@ -54,9 +54,14 @@ export function getTodayKey(date = new Date()) {
 
 export const api = {
   health: () => request('/health'),
+  googleConfig: () => request('/auth/google/config'),
+  googleLogin: (payload) =>
+    request('/auth/google', { method: 'POST', body: JSON.stringify(payload) }),
   login: (payload) => request('/auth/login', { method: 'POST', body: JSON.stringify(payload) }),
   register: (payload) => request('/auth/register', { method: 'POST', body: JSON.stringify(payload) }),
   me: () => request('/auth/me'),
+  updateProfile: (payload) =>
+    request('/auth/profile', { method: 'PATCH', body: JSON.stringify(payload) }),
   updatePreferences: (patch) =>
     request('/auth/preferences', { method: 'PATCH', body: JSON.stringify(patch) }),
   workspace: (date) => request(`/workspace${date ? `?date=${encodeURIComponent(date)}` : ''}`),

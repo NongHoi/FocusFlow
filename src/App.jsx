@@ -52,6 +52,10 @@ import {
   Minimize2,
   Minus,
   ChevronDown,
+  Globe,
+  ExternalLink,
+  User,
+  Camera,
 } from 'lucide-react';
 
 function shiftDateKey(dateKey, deltaDays) {
@@ -228,6 +232,71 @@ const DEFAULT_SAVED_ACCOUNTS = [
   },
 ];
 
+const DEFAULT_QUICK_LINKS = [
+  { id: 'ql-chatgpt', title: 'ChatGPT', url: 'https://chatgpt.com' },
+  { id: 'ql-github', title: 'GitHub', url: 'https://github.com' },
+  { id: 'ql-youtube', title: 'YouTube', url: 'https://www.youtube.com' },
+  { id: 'ql-gmail', title: 'Gmail', url: 'https://mail.google.com' },
+  { id: 'ql-drive', title: 'Google Drive', url: 'https://drive.google.com' },
+  { id: 'ql-spotify', title: 'Spotify', url: 'https://open.spotify.com' },
+];
+
+function normalizeQuickLinkUrl(raw) {
+  const trimmed = String(raw || '').trim();
+  if (!trimmed) return '';
+  const withScheme = /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed)
+    ? trimmed
+    : `https://${trimmed}`;
+  try {
+    const parsed = new URL(withScheme);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return '';
+    return parsed.toString();
+  } catch {
+    return '';
+  }
+}
+
+function getQuickLinkHostname(rawUrl) {
+  try {
+    return new URL(rawUrl).hostname.replace(/^www\./, '');
+  } catch {
+    return rawUrl;
+  }
+}
+
+const AVATAR_BG_PRESETS = [
+  { id: 'apple-blue', label: 'Apple Blue', cls: 'from-[#0A84FF] to-[#0071E3]' },
+  { id: 'teal-indigo', label: 'Ngọc Chàm', cls: 'from-teal-500 to-indigo-600' },
+  { id: 'rose-amber', label: 'San hô', cls: 'from-rose-500 to-orange-500' },
+  { id: 'violet-fuchsia', label: 'Tím Lavender', cls: 'from-violet-600 to-fuchsia-500' },
+  { id: 'emerald-cyan', label: 'Bạc hà', cls: 'from-emerald-500 to-cyan-500' },
+  { id: 'amber-rose', label: 'Hoàng hôn', cls: 'from-amber-500 to-rose-500' },
+  { id: 'sky-blue', label: 'Thiên thanh', cls: 'from-sky-500 to-blue-700' },
+  { id: 'graphite', label: 'Graphite', cls: 'from-slate-600 to-slate-900' },
+];
+
+function renderUserAvatar(userObj, sizeClass = 'w-8 h-8', textClass = 'text-xs') {
+  const initial = (userObj?.name || userObj?.email || 'B')[0].toUpperCase();
+  const bg = userObj?.avatarBg || 'from-teal-500 to-indigo-600';
+  return (
+    <div
+      className={`${sizeClass} relative rounded-full bg-gradient-to-br ${bg} text-white font-bold ${textClass} flex items-center justify-center shrink-0 overflow-hidden shadow-xs`}
+    >
+      <span>{initial}</span>
+      {userObj?.avatarUrl ? (
+        <img
+          src={userObj.avatarUrl}
+          alt={userObj?.name || 'Avatar'}
+          className="absolute inset-0 w-full h-full object-cover"
+          onError={(e) => {
+            e.currentTarget.style.display = 'none';
+          }}
+        />
+      ) : null}
+    </div>
+  );
+}
+
 function usePersistedState(key, initialValue) {
   const [state, setState] = useState(() => {
     try {
@@ -247,6 +316,56 @@ function usePersistedState(key, initialValue) {
   }, [key, state]);
 
   return [state, setState];
+}
+
+const LEGACY_WORKSPACE_KEYS = [
+  'focusflow_goals_by_date',
+  'focusflow_tasks',
+  'focusflow_schedule_by_date',
+  'focusflow_notes',
+  'focusflow_water_by_date',
+  'focusflow_pomo_sessions_by_date',
+  'focusflow_quick_scratch',
+  'focusflow_quick_links',
+  'focusflow_dark',
+  'focusflow_opacity',
+  'focusflow_blur',
+  'focusflow_bg',
+  'focusflow_custom_bg',
+];
+
+function clearLegacyWorkspaceStorage() {
+  try {
+    LEGACY_WORKSPACE_KEYS.forEach((k) => window.localStorage.removeItem(k));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+function getExtrasStorageKey(userId) {
+  return `focusflow_extras_${String(userId || 'anon')}`;
+}
+
+function getLocalWorkspaceStorageKey(userId) {
+  return `focusflow_local_ws_${String(userId || 'anon')}`;
+}
+
+function readJsonStorage(key, fallback) {
+  try {
+    const raw = window.localStorage.getItem(key);
+    return raw !== null ? JSON.parse(raw) : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function writeJsonStorage(key, value) {
+  try {
+    window.localStorage.setItem(key, JSON.stringify(value));
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 const BG_PRESETS = [
@@ -518,17 +637,45 @@ const GLASS_CARD =
   'liquid-card border border-white/60 dark:border-white/15 shadow-[inset_0_1px_1px_rgba(255,255,255,0.6),0_8px_32px_rgba(0,0,0,0.06)] dark:shadow-[inset_0_1px_1px_rgba(255,255,255,0.12),0_8px_28px_rgba(0,0,0,0.35)] transition-all duration-350 ease-[cubic-bezier(0.22,1,0.36,1)] hover:-translate-y-0.5 hover:border-white/85 dark:hover:border-white/25';
 
 export default function App() {
-  const [darkMode, setDarkMode] = usePersistedState('focusflow_dark', false);
+  const [savedAccounts, setSavedAccounts] = usePersistedState(
+    'focusflow_saved_accounts',
+    DEFAULT_SAVED_ACCOUNTS
+  );
+  const [persistedUser, setPersistedUser] = usePersistedState('focusflow_session_user', null);
+  const [sessionUser, setSessionUser] = useState(() => persistedUser);
+  const initialUserId = persistedUser?.id || '';
+  const initialIsLocalOnly = Boolean(
+    persistedUser && (persistedUser.id === 'guest' || !getAuthToken())
+  );
+  const initialLocalWs = initialIsLocalOnly
+    ? readJsonStorage(getLocalWorkspaceStorageKey(initialUserId), null)
+    : null;
+  const initialExtras = initialUserId
+    ? readJsonStorage(getExtrasStorageKey(initialUserId), null)
+    : null;
+  const allowDemoStarter = initialUserId === 'guest' || initialUserId === 'acc-nhoi';
+
+  const [darkMode, setDarkMode] = useState(() =>
+    typeof initialExtras?.darkMode === 'boolean' ? initialExtras.darkMode : false
+  );
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [activeTab, setActiveTab] = useState('today');
   const [selectedProject, setSelectedProject] = useState('all');
 
   // Glass & Background customization states
-  const [glassOpacity, setGlassOpacity] = usePersistedState('focusflow_opacity', 45);
-  const [glassBlur, setGlassBlur] = usePersistedState('focusflow_blur', 32);
-  const [bgPresetId, setBgPresetId] = usePersistedState('focusflow_bg', 'aqua-lavender');
-  const [customBgUrl, setCustomBgUrl] = usePersistedState('focusflow_custom_bg', '');
+  const [glassOpacity, setGlassOpacity] = useState(() =>
+    typeof initialExtras?.glassOpacity === 'number' ? initialExtras.glassOpacity : 45
+  );
+  const [glassBlur, setGlassBlur] = useState(() =>
+    typeof initialExtras?.glassBlur === 'number' ? initialExtras.glassBlur : 32
+  );
+  const [bgPresetId, setBgPresetId] = useState(() =>
+    typeof initialExtras?.bgPresetId === 'string' ? initialExtras.bgPresetId : 'aqua-lavender'
+  );
+  const [customBgUrl, setCustomBgUrl] = useState(() =>
+    typeof initialExtras?.customBgUrl === 'string' ? initialExtras.customBgUrl : ''
+  );
   const [customUrlInput, setCustomUrlInput] = useState('');
   const [appearanceOpen, setAppearanceOpen] = useState(false);
 
@@ -539,20 +686,27 @@ export default function App() {
   const selectedDateRef = useRef(selectedDate);
   selectedDateRef.current = selectedDate;
 
-  const [goalsByDate, setGoalsByDate] = usePersistedState(
-    'focusflow_goals_by_date',
-    INITIAL_GOALS_BY_DATE
+  const [goalsByDate, setGoalsByDate] = useState(() =>
+    initialLocalWs?.goalsByDate ?? (initialIsLocalOnly && allowDemoStarter ? INITIAL_GOALS_BY_DATE : {})
   );
-  const [tasks, setTasks] = usePersistedState('focusflow_tasks', INITIAL_TASKS);
-  const [scheduleByDate, setScheduleByDate] = usePersistedState(
-    'focusflow_schedule_by_date',
-    INITIAL_SCHEDULE_BY_DATE
+  const [tasks, setTasks] = useState(() =>
+    initialLocalWs?.tasks ?? (initialIsLocalOnly && allowDemoStarter ? INITIAL_TASKS : [])
   );
-  const [notes, setNotes] = usePersistedState('focusflow_notes', INITIAL_NOTES);
-  const [activeNoteId, setActiveNoteId] = useState(INITIAL_NOTES[0].id);
+  const [scheduleByDate, setScheduleByDate] = useState(() =>
+    initialLocalWs?.scheduleByDate ?? INITIAL_SCHEDULE_BY_DATE
+  );
+  const [notes, setNotes] = useState(() =>
+    initialLocalWs?.notes ?? (initialIsLocalOnly && allowDemoStarter ? INITIAL_NOTES : [])
+  );
+  const [activeNoteId, setActiveNoteId] = useState(() => {
+    const startNotes =
+      initialLocalWs?.notes ?? (initialIsLocalOnly && allowDemoStarter ? INITIAL_NOTES : []);
+    return startNotes[0]?.id || '';
+  });
 
   const [priorityFilter, setPriorityFilter] = useState('Tất cả');
   const [taskDateScope, setTaskDateScope] = useState('all'); // 'all' | 'selected'
+  const [taskViewMode, setTaskViewMode] = usePersistedState('focusflow_task_view', 'list'); // 'list' | 'cards'
   const [scheduleViewMode, setScheduleViewMode] = usePersistedState('focusflow_schedule_view', 'list'); // 'list' | 'calendar'
   const [scheduleOpen, setScheduleOpen] = usePersistedState('focusflow_schedule_open', true);
   const [calendarMonth, setCalendarMonth] = useState(() => selectedDate.slice(0, 7));
@@ -606,8 +760,27 @@ export default function App() {
     'stats',
     'hydration',
     'scratch',
+    'links',
   ]);
   const [widgetPickerOpen, setWidgetPickerOpen] = useState(false);
+  const [quickLinks, setQuickLinks] = useState(
+    () => initialExtras?.quickLinks ?? DEFAULT_QUICK_LINKS
+  );
+  const [quickLinkAddOpen, setQuickLinkAddOpen] = useState(false);
+  const [quickLinkTitleInput, setQuickLinkTitleInput] = useState('');
+  const [quickLinkUrlInput, setQuickLinkUrlInput] = useState('');
+
+  useEffect(() => {
+    try {
+      const migratedKey = 'focusflow_links_widget_added_v1';
+      if (!window.localStorage.getItem(migratedKey)) {
+        window.localStorage.setItem(migratedKey, '1');
+        setEnabledWidgets((prev) => (prev.includes('links') ? prev : [...prev, 'links']));
+      }
+    } catch {
+      // Ignore storage errors
+    }
+  }, []);
   const [deviceMedia, setDeviceMedia] = useState({
     supported: true,
     active: false,
@@ -647,22 +820,16 @@ export default function App() {
   const lyricsAutoPausedUntilRef = useRef(0);
   const lyricsPauseTimerRef = useRef(null);
   const [lyricsAutoFocusPaused, setLyricsAutoFocusPaused] = useState(false);
-  const [waterByDate, setWaterByDate] = usePersistedState('focusflow_water_by_date', {});
-  const [pomodoroSessionsByDate, setPomodoroSessionsByDate] = usePersistedState(
-    'focusflow_pomo_sessions_by_date',
-    {}
+  const [waterByDate, setWaterByDate] = useState(() => initialExtras?.waterByDate ?? {});
+  const [pomodoroSessionsByDate, setPomodoroSessionsByDate] = useState(
+    () => initialExtras?.pomodoroSessionsByDate ?? {}
   );
-  const [quickScratch, setQuickScratch] = usePersistedState('focusflow_quick_scratch', '');
+  const [quickScratch, setQuickScratch] = useState(() => initialExtras?.quickScratch ?? '');
   const volumeDebounceRef = useRef(null);
   const mediaVolumeDraggingRef = useRef(false);
 
   // Auth & Saved Accounts states
-  const [savedAccounts, setSavedAccounts] = usePersistedState(
-    'focusflow_saved_accounts',
-    DEFAULT_SAVED_ACCOUNTS
-  );
-  const [persistedUser, setPersistedUser] = usePersistedState('focusflow_session_user', null);
-  const [sessionUser, setSessionUser] = useState(() => persistedUser);
+  const activeWorkspaceOwnerRef = useRef(initialUserId);
   const [authMode, setAuthMode] = useState('login'); // 'login' | 'register'
   const [authName, setAuthName] = useState('');
   const [authEmail, setAuthEmail] = useState(() => savedAccounts[0]?.email || '');
@@ -672,6 +839,22 @@ export default function App() {
   const [authError, setAuthError] = useState('');
   const [authLoading, setAuthLoading] = useState(false);
   const [dbConnected, setDbConnected] = useState(false);
+  const [googleConfig, setGoogleConfig] = useState({ enabled: false, clientId: '' });
+  const [googleGuideOpen, setGoogleGuideOpen] = useState(false);
+  const [googleLoading, setGoogleLoading] = useState(false);
+  const [profileOpen, setProfileOpen] = useState(false);
+  const [profileDraft, setProfileDraft] = useState({
+    name: '',
+    role: '',
+    bio: '',
+    avatarBg: 'from-[#0A84FF] to-[#0071E3]',
+    avatarUrl: '',
+    currentPassword: '',
+    newPassword: '',
+  });
+  const [profilePasswordOpen, setProfilePasswordOpen] = useState(false);
+  const [profileSaving, setProfileSaving] = useState(false);
+  const [profileError, setProfileError] = useState('');
 
   const noteSyncTimersRef = useRef({});
   const pendingNotePatchesRef = useRef({});
@@ -683,13 +866,33 @@ export default function App() {
   const noteContentComposingRef = useRef(false);
   const lastSyncedNoteEditorKeyRef = useRef('');
   const [noteSaveStatus, setNoteSaveStatus] = useState('saved'); // 'saved' | 'saving' | 'error'
-  const [noteTitleDraft, setNoteTitleDraft] = useState(() => INITIAL_NOTES[0].title);
-  const [noteContentDraft, setNoteContentDraft] = useState(() => INITIAL_NOTES[0].content);
+  const [noteTitleDraft, setNoteTitleDraft] = useState(() => notes[0]?.title || '');
+  const [noteContentDraft, setNoteContentDraft] = useState(() => notes[0]?.content || '');
   const tempToRealIdRef = useRef({});
   const tempToRealTaskIdRef = useRef({});
   const tempToRealGoalIdRef = useRef({});
   const tempToRealBlockIdRef = useRef({});
   const prefSyncTimerRef = useRef(null);
+  const prefDraggingRef = useRef(false);
+  const prefDirtyAtRef = useRef(0);
+  const lastSelfPrefEventAtRef = useRef(0);
+  const skipPrefSyncSigRef = useRef(
+    JSON.stringify({ darkMode, glassOpacity, glassBlur, bgPresetId, customBgUrl })
+  );
+  const latestPrefsRef = useRef({
+    darkMode,
+    glassOpacity,
+    glassBlur,
+    bgPresetId,
+    customBgUrl,
+  });
+  latestPrefsRef.current = {
+    darkMode,
+    glassOpacity,
+    glassBlur,
+    bgPresetId,
+    customBgUrl,
+  };
   const sseRefreshTimerRef = useRef(null);
   const isRemoteSyncReady = Boolean(
     dbConnected && sessionUser && sessionUser.id !== 'guest' && getAuthToken()
@@ -784,13 +987,161 @@ export default function App() {
   };
 
   useEffect(() => {
+    clearLegacyWorkspaceStorage();
+  }, []);
+
+  const resetWorkspaceForAccount = (
+    nextUser,
+    { isRemote = false, useStarterDemo = false } = {}
+  ) => {
+    Object.values(noteSyncTimersRef.current).forEach((t) => clearTimeout(t));
+    noteSyncTimersRef.current = {};
+    pendingNotePatchesRef.current = {};
+    noteInFlightRef.current = {};
+    noteDirtyAtRef.current = {};
+    lastSelfNoteEventAtRef.current = 0;
+    tempToRealIdRef.current = {};
+    tempToRealTaskIdRef.current = {};
+    tempToRealGoalIdRef.current = {};
+    tempToRealBlockIdRef.current = {};
+    if (prefSyncTimerRef.current) {
+      clearTimeout(prefSyncTimerRef.current);
+      prefSyncTimerRef.current = null;
+    }
+    if (sseRefreshTimerRef.current) {
+      clearTimeout(sseRefreshTimerRef.current);
+      sseRefreshTimerRef.current = null;
+    }
+    prefDraggingRef.current = false;
+    prefDirtyAtRef.current = 0;
+    lastSelfPrefEventAtRef.current = 0;
+    prefApplyingRemoteRef.current = false;
+    noteTitleComposingRef.current = false;
+    noteContentComposingRef.current = false;
+    lastSyncedNoteEditorKeyRef.current = '';
+
+    clearLegacyWorkspaceStorage();
+
+    const nextId = nextUser?.id || '';
+    activeWorkspaceOwnerRef.current = nextId;
+
+    const extras = nextId ? readJsonStorage(getExtrasStorageKey(nextId), null) : null;
+    const localWs =
+      nextId && !isRemote ? readJsonStorage(getLocalWorkspaceStorageKey(nextId), null) : null;
+    const starterAllowed = !isRemote && useStarterDemo;
+
+    const nextGoals =
+      localWs?.goalsByDate ?? (starterAllowed ? INITIAL_GOALS_BY_DATE : {});
+    const nextTasks = localWs?.tasks ?? (starterAllowed ? INITIAL_TASKS : []);
+    const nextSchedule =
+      localWs?.scheduleByDate ?? INITIAL_SCHEDULE_BY_DATE;
+    const nextNotes = localWs?.notes ?? (starterAllowed ? INITIAL_NOTES : []);
+
+    setGoalsByDate(nextGoals);
+    setTasks(nextTasks);
+    setScheduleByDate(nextSchedule);
+    setNotes(nextNotes);
+    setActiveNoteId(nextNotes[0]?.id || '');
+    setNoteTitleDraft(nextNotes[0]?.title || '');
+    setNoteContentDraft(nextNotes[0]?.content || '');
+    setNoteSaveStatus('saved');
+
+    setWaterByDate(extras?.waterByDate ?? {});
+    setPomodoroSessionsByDate(extras?.pomodoroSessionsByDate ?? {});
+    setQuickScratch(extras?.quickScratch ?? '');
+    setQuickLinks(extras?.quickLinks ?? DEFAULT_QUICK_LINKS);
+
+    const nextDark = typeof extras?.darkMode === 'boolean' ? extras.darkMode : false;
+    const nextOpacity = typeof extras?.glassOpacity === 'number' ? extras.glassOpacity : 45;
+    const nextBlur = typeof extras?.glassBlur === 'number' ? extras.glassBlur : 32;
+    const nextBgId = typeof extras?.bgPresetId === 'string' ? extras.bgPresetId : 'aqua-lavender';
+    const nextCustomBg = typeof extras?.customBgUrl === 'string' ? extras.customBgUrl : '';
+
+    skipPrefSyncSigRef.current = JSON.stringify({
+      darkMode: nextDark,
+      glassOpacity: nextOpacity,
+      glassBlur: nextBlur,
+      bgPresetId: nextBgId,
+      customBgUrl: nextCustomBg,
+    });
+    setDarkMode(nextDark);
+    setGlassOpacity(nextOpacity);
+    setGlassBlur(nextBlur);
+    setBgPresetId(nextBgId);
+    setCustomBgUrl(nextCustomBg);
+
+    setSelectedProject('all');
+    setEditingTask(null);
+    setEditingGoal(null);
+    setScheduleModal(null);
+    setProfileOpen(false);
+    setSearchOpen(false);
+    setSearchQuery('');
+    setLinkPickerOpen(false);
+    setLyricsOpen(false);
+    setMediaFullscreen(false);
+    setLyricsState({ trackKey: '', found: false, source: '', syncedLines: [], plainText: '' });
+  };
+
+  useEffect(() => {
+    const uid = sessionUser?.id;
+    if (!uid || activeWorkspaceOwnerRef.current !== uid) return;
+    const payload = {
+      waterByDate,
+      pomodoroSessionsByDate,
+      quickScratch,
+      quickLinks,
+      darkMode,
+      glassOpacity,
+      glassBlur,
+      bgPresetId,
+      customBgUrl,
+    };
+    const ok = writeJsonStorage(getExtrasStorageKey(uid), payload);
+    if (!ok && customBgUrl) {
+      writeJsonStorage(getExtrasStorageKey(uid), { ...payload, customBgUrl: '' });
+    }
+  }, [
+    sessionUser?.id,
+    waterByDate,
+    pomodoroSessionsByDate,
+    quickScratch,
+    quickLinks,
+    darkMode,
+    glassOpacity,
+    glassBlur,
+    bgPresetId,
+    customBgUrl,
+  ]);
+
+  useEffect(() => {
+    const uid = sessionUser?.id;
+    if (!uid || isRemoteSyncReady || activeWorkspaceOwnerRef.current !== uid) return;
+    writeJsonStorage(getLocalWorkspaceStorageKey(uid), {
+      goalsByDate,
+      tasks,
+      scheduleByDate,
+      notes,
+    });
+  }, [sessionUser?.id, isRemoteSyncReady, goalsByDate, tasks, scheduleByDate, notes]);
+
+  useEffect(() => {
     setCalendarMonth(selectedDate.slice(0, 7));
   }, [selectedDate]);
 
-  const applyWorkspacePayload = (data, fallbackDate = selectedDateRef.current) => {
+  const applyWorkspacePayload = (
+    data,
+    fallbackDate = selectedDateRef.current,
+    { replaceAll = false, expectedUserId = null } = {}
+  ) => {
+    if (expectedUserId && activeWorkspaceOwnerRef.current !== expectedUserId) return;
     const targetDate = data?.date || fallbackDate || getTodayKey();
     if (Array.isArray(data?.goals)) {
-      setGoalsByDate((prev) => ({ ...prev, [targetDate]: data.goals }));
+      if (replaceAll) {
+        setGoalsByDate({ [targetDate]: data.goals });
+      } else {
+        setGoalsByDate((prev) => ({ ...prev, [targetDate]: data.goals }));
+      }
     }
     if (Array.isArray(data?.tasks)) setTasks(data.tasks);
     if (Array.isArray(data?.allScheduleBlocks)) {
@@ -799,88 +1150,124 @@ export default function App() {
         if (!grouped[b.date]) grouped[b.date] = [];
         grouped[b.date].push(b);
       });
-      setScheduleByDate((prev) => ({
-        ...prev,
-        ...grouped,
-        [targetDate]: Array.isArray(data?.scheduleBlocks)
-          ? data.scheduleBlocks
-          : grouped[targetDate] || [],
-      }));
+      const resolvedDayBlocks = Array.isArray(data?.scheduleBlocks)
+        ? data.scheduleBlocks
+        : grouped[targetDate] || [];
+      if (replaceAll) {
+        setScheduleByDate({ ...grouped, [targetDate]: resolvedDayBlocks });
+      } else {
+        setScheduleByDate((prev) => ({
+          ...prev,
+          ...grouped,
+          [targetDate]: resolvedDayBlocks,
+        }));
+      }
     } else if (Array.isArray(data?.scheduleBlocks)) {
-      setScheduleByDate((prev) => ({ ...prev, [targetDate]: data.scheduleBlocks }));
+      if (replaceAll) {
+        setScheduleByDate({ [targetDate]: data.scheduleBlocks });
+      } else {
+        setScheduleByDate((prev) => ({ ...prev, [targetDate]: data.scheduleBlocks }));
+      }
     }
-    if (Array.isArray(data?.notes) && data.notes.length > 0) {
-      setNotes((prev) => {
-        const nowTs = Date.now();
-        const prevById = new Map();
-        const resolvedRemoteIds = new Set();
-        prev.forEach((pn) => {
-          prevById.set(pn.id, pn);
-          const mapped = tempToRealIdRef.current[pn.id];
-          if (mapped) {
-            prevById.set(mapped, pn);
-            resolvedRemoteIds.add(mapped);
-          }
-        });
+    if (Array.isArray(data?.notes)) {
+      if (replaceAll) {
+        const freshNotes = data.notes.map((sn) => ({ ...sn, clientKey: sn.id }));
+        setNotes(freshNotes);
+        setActiveNoteId(freshNotes[0]?.id || '');
+        setNoteTitleDraft(freshNotes[0]?.title || '');
+        setNoteContentDraft(freshNotes[0]?.content || '');
+      } else {
+        setNotes((prev) => {
+          const nowTs = Date.now();
+          const prevById = new Map();
+          prev.forEach((pn) => {
+            prevById.set(pn.id, pn);
+            const mapped = tempToRealIdRef.current[pn.id];
+            if (mapped) {
+              prevById.set(mapped, pn);
+            }
+          });
 
-        const mergedRemote = data.notes.map((sn) => {
-          const pn = prevById.get(sn.id);
-          const pid = pn?.id || sn.id;
-          const isDirty = Boolean(
-            pendingNotePatchesRef.current[sn.id] ||
-              pendingNotePatchesRef.current[pid] ||
-              noteSyncTimersRef.current[sn.id] ||
-              noteSyncTimersRef.current[pid] ||
-              (noteInFlightRef.current[sn.id] || 0) > 0 ||
-              (noteInFlightRef.current[pid] || 0) > 0 ||
-              nowTs - Math.max(noteDirtyAtRef.current[sn.id] || 0, noteDirtyAtRef.current[pid] || 0) < 4000
-          );
-          if (pn && isDirty) {
+          const mergedRemote = data.notes.map((sn) => {
+            const pn = prevById.get(sn.id);
+            const pid = pn?.id || sn.id;
+            const isDirty = Boolean(
+              pendingNotePatchesRef.current[sn.id] ||
+                pendingNotePatchesRef.current[pid] ||
+                noteSyncTimersRef.current[sn.id] ||
+                noteSyncTimersRef.current[pid] ||
+                (noteInFlightRef.current[sn.id] || 0) > 0 ||
+                (noteInFlightRef.current[pid] || 0) > 0 ||
+                nowTs - Math.max(noteDirtyAtRef.current[sn.id] || 0, noteDirtyAtRef.current[pid] || 0) < 4000
+            );
+            if (pn && isDirty) {
+              return {
+                ...sn,
+                title: pn.title,
+                content: pn.content,
+                pinned: pn.pinned,
+                tags: pn.tags,
+                linkedTaskIds: pn.linkedTaskIds,
+                updatedAt: pn.updatedAt || sn.updatedAt,
+                clientKey: pn.clientKey || pn.id,
+              };
+            }
             return {
               ...sn,
-              title: pn.title,
-              content: pn.content,
-              pinned: pn.pinned,
-              tags: pn.tags,
-              linkedTaskIds: pn.linkedTaskIds,
-              updatedAt: pn.updatedAt || sn.updatedAt,
-              clientKey: pn.clientKey || pn.id,
+              clientKey: pn?.clientKey || sn.id,
             };
-          }
-          return {
-            ...sn,
-            clientKey: pn?.clientKey || sn.id,
-          };
-        });
+          });
 
-        const unsyncedLocal = prev.filter(
-          (pn) =>
-            pn.id.startsWith('n-') &&
-            !tempToRealIdRef.current[pn.id] &&
-            !mergedRemote.some((mn) => mn.id === pn.id)
-        );
-        const finalNotes = [...unsyncedLocal, ...mergedRemote];
-        setActiveNoteId((cur) => {
-          const resolvedCur = tempToRealIdRef.current[cur] || cur;
-          if (
-            finalNotes.some(
-              (n) => n.id === cur || n.id === resolvedCur || (n.clientKey && n.clientKey === cur)
-            )
-          ) {
-            return finalNotes.some((n) => n.id === resolvedCur) ? resolvedCur : cur;
-          }
-          return finalNotes[0]?.id || cur;
+          const unsyncedLocal = prev.filter(
+            (pn) =>
+              pn.id.startsWith('n-') &&
+              !tempToRealIdRef.current[pn.id] &&
+              !mergedRemote.some((mn) => mn.id === pn.id)
+          );
+          const finalNotes = [...unsyncedLocal, ...mergedRemote];
+          setActiveNoteId((cur) => {
+            const resolvedCur = tempToRealIdRef.current[cur] || cur;
+            if (
+              finalNotes.some(
+                (n) => n.id === cur || n.id === resolvedCur || (n.clientKey && n.clientKey === cur)
+              )
+            ) {
+              return finalNotes.some((n) => n.id === resolvedCur) ? resolvedCur : cur;
+            }
+            return finalNotes[0]?.id || '';
+          });
+          return finalNotes;
         });
-        return finalNotes;
-      });
+      }
     }
-    if (data?.preferences) {
+    const prefProtected =
+      !replaceAll &&
+      (prefDraggingRef.current || Date.now() - prefDirtyAtRef.current < 4500);
+    if (data?.preferences && !prefProtected) {
       const p = data.preferences;
-      if (typeof p.darkMode === 'boolean') setDarkMode(p.darkMode);
-      if (typeof p.glassOpacity === 'number') setGlassOpacity(p.glassOpacity);
-      if (typeof p.glassBlur === 'number') setGlassBlur(p.glassBlur);
-      if (typeof p.bgPresetId === 'string') setBgPresetId(p.bgPresetId);
-      if (typeof p.customBgUrl === 'string') setCustomBgUrl(p.customBgUrl);
+      const nextDark =
+        typeof p.darkMode === 'boolean' ? p.darkMode : latestPrefsRef.current.darkMode;
+      const nextOpacity =
+        typeof p.glassOpacity === 'number' ? p.glassOpacity : latestPrefsRef.current.glassOpacity;
+      const nextBlur =
+        typeof p.glassBlur === 'number' ? p.glassBlur : latestPrefsRef.current.glassBlur;
+      const nextBgId =
+        typeof p.bgPresetId === 'string' ? p.bgPresetId : latestPrefsRef.current.bgPresetId;
+      const nextCustomBg =
+        typeof p.customBgUrl === 'string' ? p.customBgUrl : latestPrefsRef.current.customBgUrl;
+
+      skipPrefSyncSigRef.current = JSON.stringify({
+        darkMode: nextDark,
+        glassOpacity: nextOpacity,
+        glassBlur: nextBlur,
+        bgPresetId: nextBgId,
+        customBgUrl: nextCustomBg,
+      });
+      setDarkMode(nextDark);
+      setGlassOpacity(nextOpacity);
+      setGlassBlur(nextBlur);
+      setBgPresetId(nextBgId);
+      setCustomBgUrl(nextCustomBg);
     }
   };
 
@@ -888,22 +1275,50 @@ export default function App() {
     let cancelled = false;
     (async () => {
       try {
-        const health = await api.health();
+        const [health, gCfg] = await Promise.all([
+          api.health(),
+          api.googleConfig().catch(() => ({ enabled: false, clientId: '' })),
+        ]);
         if (cancelled) return;
         const connected = Boolean(health?.dbConnected);
         setDbConnected(connected);
-        if (connected && getAuthToken()) {
-          const [meRes, wsRes] = await Promise.all([
-            api.me(),
-            api.workspace(selectedDateRef.current),
-          ]);
-          if (cancelled) return;
-          if (meRes?.user) {
-            setSessionUser({ ...meRes.user, remembered: true });
+        if (gCfg && typeof gCfg.enabled === 'boolean') {
+          setGoogleConfig({ enabled: gCfg.enabled, clientId: gCfg.clientId || '' });
+        }
+        const token = getAuthToken();
+        if (connected && token) {
+          try {
+            const [meRes, wsRes] = await Promise.all([
+              api.me(),
+              api.workspace(selectedDateRef.current),
+            ]);
+            if (cancelled) return;
+            if (meRes?.user) {
+              if (activeWorkspaceOwnerRef.current !== meRes.user.id) {
+                resetWorkspaceForAccount(meRes.user, { isRemote: true });
+              }
+              activeWorkspaceOwnerRef.current = meRes.user.id;
+              setSessionUser({ ...meRes.user, remembered: Boolean(persistedUser) });
+              if (wsRes) {
+                applyWorkspacePayload(wsRes, selectedDateRef.current, {
+                  replaceAll: true,
+                  expectedUserId: meRes.user.id,
+                });
+              }
+            }
+          } catch (authErr) {
+            if (cancelled) return;
+            if (authErr?.status === 401) {
+              setAuthToken('', false);
+              setPersistedUser(null);
+              setSessionUser(null);
+              resetWorkspaceForAccount(null, { isRemote: false });
+            }
           }
-          if (wsRes) {
-            applyWorkspacePayload(wsRes, selectedDateRef.current);
-          }
+        } else if (connected && !token && persistedUser && persistedUser.id !== 'guest') {
+          setPersistedUser(null);
+          setSessionUser(null);
+          resetWorkspaceForAccount(null, { isRemote: false });
         }
       } catch {
         if (!cancelled) setDbConnected(false);
@@ -963,6 +1378,14 @@ export default function App() {
           return;
         }
         if (
+          payload.resource === 'preferences' &&
+          (prefDraggingRef.current ||
+            Date.now() - lastSelfPrefEventAtRef.current < 3500 ||
+            Date.now() - prefDirtyAtRef.current < 4500)
+        ) {
+          return;
+        }
+        if (
           payload.date &&
           payload.date !== selectedDateRef.current &&
           payload.resource !== 'tasks' &&
@@ -992,20 +1415,62 @@ export default function App() {
     };
   }, [isRemoteSyncReady]);
 
-  useEffect(() => {
+  const commitPreferencesToServer = (overridePatch = null, { notifyOnError = false } = {}) => {
+    const payload = overridePatch
+      ? { ...latestPrefsRef.current, ...overridePatch }
+      : { ...latestPrefsRef.current };
+    latestPrefsRef.current = payload;
+    prefDirtyAtRef.current = Date.now();
     if (!isRemoteSyncReady) return;
+    if (prefSyncTimerRef.current) {
+      clearTimeout(prefSyncTimerRef.current);
+      prefSyncTimerRef.current = null;
+    }
+    skipPrefSyncSigRef.current = JSON.stringify(payload);
+    lastSelfPrefEventAtRef.current = Date.now();
+    api
+      .updatePreferences(payload)
+      .then(() => {
+        lastSelfPrefEventAtRef.current = Date.now();
+      })
+      .catch(() => {
+        if (notifyOnError) {
+          showToast('Chưa thể đồng bộ hình nền lên máy chủ.');
+        }
+      });
+  };
+
+  const beginPrefDrag = () => {
+    prefDraggingRef.current = true;
+    prefDirtyAtRef.current = Date.now();
+    if (prefSyncTimerRef.current) {
+      clearTimeout(prefSyncTimerRef.current);
+      prefSyncTimerRef.current = null;
+    }
+    const endDrag = () => {
+      if (!prefDraggingRef.current) return;
+      prefDraggingRef.current = false;
+      prefDirtyAtRef.current = Date.now();
+      commitPreferencesToServer();
+    };
+    window.addEventListener('pointerup', endDrag, { once: true });
+    window.addEventListener('pointercancel', endDrag, { once: true });
+    window.addEventListener('touchend', endDrag, { once: true });
+  };
+
+  useEffect(() => {
+    const currentSig = JSON.stringify(latestPrefsRef.current);
+    if (skipPrefSyncSigRef.current === currentSig) {
+      return undefined;
+    }
+    skipPrefSyncSigRef.current = '';
+    prefDirtyAtRef.current = Date.now();
+    if (!isRemoteSyncReady || prefDraggingRef.current) return undefined;
     if (prefSyncTimerRef.current) clearTimeout(prefSyncTimerRef.current);
     prefSyncTimerRef.current = setTimeout(() => {
-      api
-        .updatePreferences({
-          darkMode,
-          glassOpacity,
-          glassBlur,
-          bgPresetId,
-          customBgUrl,
-        })
-        .catch(() => { });
-    }, 400);
+      prefSyncTimerRef.current = null;
+      commitPreferencesToServer();
+    }, 320);
     return () => {
       if (prefSyncTimerRef.current) clearTimeout(prefSyncTimerRef.current);
     };
@@ -1020,6 +1485,7 @@ export default function App() {
         setSearchOpen(false);
         setScheduleModal(null);
         setAppearanceOpen(false);
+        setProfileOpen(false);
         setMobileMenuOpen(false);
         setEditingTask(null);
         setEditingGoal(null);
@@ -1195,6 +1661,33 @@ export default function App() {
     setEnabledWidgets((prev) =>
       prev.includes(widgetId) ? prev.filter((id) => id !== widgetId) : [...prev, widgetId]
     );
+  };
+
+  const handleAddQuickLink = (e) => {
+    e.preventDefault();
+    const safeUrl = normalizeQuickLinkUrl(quickLinkUrlInput);
+    if (!safeUrl) {
+      showToast('URL không hợp lệ (ví dụ: notion.so hoặc https://...)');
+      return;
+    }
+    const host = getQuickLinkHostname(safeUrl);
+    const cleanTitle =
+      quickLinkTitleInput.trim() || host.split('.')[0] || 'Trang web';
+    const nextItem = {
+      id: `ql-${Date.now()}`,
+      title: cleanTitle,
+      url: safeUrl,
+    };
+    setQuickLinks((prev) => [nextItem, ...prev]);
+    setQuickLinkTitleInput('');
+    setQuickLinkUrlInput('');
+    setQuickLinkAddOpen(false);
+    showToast(`Đã lưu: ${cleanTitle}`);
+  };
+
+  const handleRemoveQuickLink = (id) => {
+    setQuickLinks((prev) => prev.filter((item) => item.id !== id));
+    showToast('Đã xóa trang web đã lưu');
   };
 
   const handleDeviceMediaControl = async (action) => {
@@ -1680,6 +2173,33 @@ const currentScheduleBlocks = useMemo(() => {
   const list = scheduleByDate[selectedDate] || [];
   return [...list].sort((a, b) => String(a.hour || '').localeCompare(String(b.hour || '')));
 }, [scheduleByDate, selectedDate]);
+
+const findLinkedTaskForBlock = (block) => {
+  if (!block) return null;
+  if (block.taskId) {
+    const resolvedBlockTaskId = tempToRealTaskIdRef.current[block.taskId] || block.taskId;
+    const matchedById = tasks.find((t) => {
+      const resolvedT = tempToRealTaskIdRef.current[t.id] || t.id;
+      return (
+        t.id === block.taskId ||
+        t.id === resolvedBlockTaskId ||
+        resolvedT === block.taskId ||
+        resolvedT === resolvedBlockTaskId
+      );
+    });
+    if (matchedById) return matchedById;
+  }
+  const blockDate = block.date || selectedDate;
+  const cleanTitle = String(block.title || '').trim().toLowerCase();
+  if (!cleanTitle) return null;
+  return (
+    tasks.find(
+      (t) =>
+        (t.date || systemTodayKey) === blockDate &&
+        String(t.title || '').trim().toLowerCase() === cleanTitle
+    ) || null
+  );
+};
 
 const monthGridCells = useMemo(
   () => getMonthGridCells(calendarMonth),
@@ -2560,13 +3080,47 @@ const handleUploadBg = (e) => {
   if (!file) return;
   const reader = new FileReader();
   reader.onload = () => {
-    if (typeof reader.result === 'string') {
-      setCustomBgUrl(reader.result);
+    if (typeof reader.result !== 'string') return;
+    const rawDataUrl = reader.result;
+    const img = new window.Image();
+    img.onload = () => {
+      const encodeScaled = (maxW, maxH, quality) => {
+        const ratio = Math.min(1, maxW / img.width, maxH / img.height);
+        const targetW = Math.max(1, Math.round(img.width * ratio));
+        const targetH = Math.max(1, Math.round(img.height * ratio));
+        const canvas = document.createElement('canvas');
+        canvas.width = targetW;
+        canvas.height = targetH;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return rawDataUrl;
+        ctx.drawImage(img, 0, 0, targetW, targetH);
+        return canvas.toDataURL('image/jpeg', quality);
+      };
+      let finalUrl = encodeScaled(1920, 1080, 0.84);
+      if (finalUrl.length > 1500000) {
+        finalUrl = encodeScaled(1440, 900, 0.72);
+      }
+      setCustomBgUrl(finalUrl);
       setBgPresetId('custom');
+      commitPreferencesToServer(
+        { bgPresetId: 'custom', customBgUrl: finalUrl },
+        { notifyOnError: true }
+      );
+      showToast('Đã áp dụng & lưu ảnh nền tùy chỉnh!');
+    };
+    img.onerror = () => {
+      setCustomBgUrl(rawDataUrl);
+      setBgPresetId('custom');
+      commitPreferencesToServer(
+        { bgPresetId: 'custom', customBgUrl: rawDataUrl },
+        { notifyOnError: true }
+      );
       showToast('Đã áp dụng ảnh nền tùy chỉnh!');
-    }
+    };
+    img.src = rawDataUrl;
   };
   reader.readAsDataURL(file);
+  e.target.value = '';
 };
 
 const handleApplyCustomUrl = (e) => {
@@ -2575,7 +3129,67 @@ const handleApplyCustomUrl = (e) => {
   if (!url) return;
   setCustomBgUrl(url);
   setBgPresetId('custom');
-  showToast('Đã cập nhật ảnh nền từ liên kết!');
+  commitPreferencesToServer(
+    { bgPresetId: 'custom', customBgUrl: url },
+    { notifyOnError: true }
+  );
+  showToast('Đã cập nhật & lưu ảnh nền từ liên kết!');
+};
+
+const completeRemoteAuth = async (
+  res,
+  {
+    remember = rememberAccount,
+    fallbackPassword = '',
+    toastMessagePrefix = 'Đã đồng bộ MongoDB Atlas',
+  } = {}
+) => {
+  const userObj = {
+    ...res.user,
+    ...(fallbackPassword ? { password: fallbackPassword } : {}),
+    remembered: remember,
+  };
+  setAuthToken(res.token, remember);
+  resetWorkspaceForAccount(userObj, { isRemote: true });
+
+  const ws = await api.workspace(selectedDateRef.current).catch(() => null);
+  if (ws) {
+    applyWorkspacePayload(ws, selectedDateRef.current, {
+      replaceAll: true,
+      expectedUserId: userObj.id,
+    });
+  }
+
+  if (remember) {
+    const emailKey = (userObj.email || '').toLowerCase();
+    setSavedAccounts((prev) => {
+      const existsInList = prev.some((a) => (a.email || '').toLowerCase() === emailKey);
+      return existsInList
+        ? prev.map((a) => ((a.email || '').toLowerCase() === emailKey ? userObj : a))
+        : [userObj, ...prev];
+    });
+    setPersistedUser(userObj);
+  } else {
+    setPersistedUser(null);
+  }
+  setSessionUser(userObj);
+  setAuthPassword('');
+  setAuthError('');
+  setGoogleGuideOpen(false);
+  showToast(`${toastMessagePrefix}: ${userObj.name}!`);
+};
+
+const enterLocalAccount = (
+  userObj,
+  { remember = false, allowStarterDemo = false, toastMsg = '' } = {}
+) => {
+  setAuthToken('', false);
+  resetWorkspaceForAccount(userObj, { isRemote: false, useStarterDemo: allowStarterDemo });
+  setPersistedUser(remember ? userObj : null);
+  setSessionUser(userObj);
+  setAuthError('');
+  setAuthPassword('');
+  if (toastMsg) showToast(toastMsg);
 };
 
 const handleAuthSubmit = async (e) => {
@@ -2606,28 +3220,11 @@ const handleAuthSubmit = async (e) => {
           ? await api.login({ email: cleanEmail, password: cleanPass })
           : await api.register({ name: cleanName, email: cleanEmail, password: cleanPass });
 
-      setAuthToken(res.token, rememberAccount);
-      const userObj = {
-        ...res.user,
-        password: cleanPass,
-        remembered: rememberAccount,
-      };
-      if (rememberAccount) {
-        setSavedAccounts((prev) => {
-          const existsInList = prev.some((a) => a.email.toLowerCase() === cleanEmail);
-          return existsInList
-            ? prev.map((a) => (a.email.toLowerCase() === cleanEmail ? userObj : a))
-            : [userObj, ...prev];
-        });
-        setPersistedUser(userObj);
-      } else {
-        setPersistedUser(null);
-      }
-      setSessionUser(userObj);
-      setAuthPassword('');
-      const ws = await api.workspace(selectedDateRef.current).catch(() => null);
-      if (ws) applyWorkspacePayload(ws, selectedDateRef.current);
-      showToast(`Đã đồng bộ MongoDB Atlas: ${userObj.name}!`);
+      await completeRemoteAuth(res, {
+        remember: rememberAccount,
+        fallbackPassword: cleanPass,
+        toastMessagePrefix: 'Đã đồng bộ MongoDB Atlas',
+      });
     } catch (err) {
       setAuthError(err.message || 'Không thể xác thực với máy chủ.');
     } finally {
@@ -2663,14 +3260,12 @@ const handleAuthSubmit = async (e) => {
           ? prev.map((a) => (a.email.toLowerCase() === cleanEmail ? userObj : a))
           : [userObj, ...prev];
       });
-      setPersistedUser(userObj);
-    } else {
-      setPersistedUser(null);
     }
-    setSessionUser(userObj);
-    setAuthError('');
-    setAuthPassword('');
-    showToast(`Chào mừng ${userObj.name} đến với FocusFlow!`);
+    enterLocalAccount(userObj, {
+      remember: rememberAccount,
+      allowStarterDemo: userObj.id === 'acc-nhoi',
+      toastMsg: `Chào mừng ${userObj.name} đến với FocusFlow!`,
+    });
     return;
   }
 
@@ -2689,41 +3284,50 @@ const handleAuthSubmit = async (e) => {
   };
   if (rememberAccount) {
     setSavedAccounts((prev) => [newAccount, ...prev]);
-    setPersistedUser(newAccount);
-  } else {
-    setPersistedUser(null);
   }
-  setSessionUser(newAccount);
-  setAuthError('');
-  setAuthPassword('');
-  showToast(`Đã tạo & lưu tài khoản ${newAccount.name}!`);
+  enterLocalAccount(newAccount, {
+    remember: rememberAccount,
+    allowStarterDemo: false,
+    toastMsg: `Đã tạo & lưu tài khoản ${newAccount.name}!`,
+  });
 };
 
 const handleQuickLoginSaved = async (acc) => {
-  if (dbConnected && acc.password) {
+  if (dbConnected) {
+    if (acc.authProvider === 'google' && !acc.password) {
+      handleGoogleSignInClick();
+      return;
+    }
+    if (!acc.password) {
+      setAuthMode('login');
+      setAuthEmail(acc.email || '');
+      setAuthPassword('');
+      setAuthError('Vui lòng nhập mật khẩu để đăng nhập lại tài khoản này.');
+      return;
+    }
     setAuthLoading(true);
     setAuthError('');
     try {
       const res = await api.login({ email: acc.email, password: acc.password });
-      setAuthToken(res.token, true);
-      const active = { ...res.user, password: acc.password, remembered: true };
-      setPersistedUser(active);
-      setSessionUser(active);
-      const ws = await api.workspace(selectedDateRef.current).catch(() => null);
-      if (ws) applyWorkspacePayload(ws, selectedDateRef.current);
-      showToast(`Đăng nhập nhanh (MongoDB Atlas): ${active.name}`);
+      await completeRemoteAuth(res, {
+        remember: true,
+        fallbackPassword: acc.password,
+        toastMessagePrefix: 'Đăng nhập nhanh (MongoDB Atlas)',
+      });
       return;
     } catch (err) {
       setAuthError(err.message);
+      return;
     } finally {
       setAuthLoading(false);
     }
   }
   const active = { ...acc, remembered: true };
-  setPersistedUser(active);
-  setSessionUser(active);
-  setAuthError('');
-  showToast(`Đăng nhập nhanh: ${acc.name}`);
+  enterLocalAccount(active, {
+    remember: true,
+    allowStarterDemo: active.id === 'acc-nhoi',
+    toastMsg: `Đăng nhập nhanh: ${acc.name}`,
+  });
 };
 
 const handleRemoveSavedAccount = (e, accId) => {
@@ -2733,7 +3337,6 @@ const handleRemoveSavedAccount = (e, accId) => {
 };
 
 const handleGuestLogin = () => {
-  setAuthToken('', false);
   const guest = {
     id: 'guest',
     name: 'Bạn',
@@ -2742,19 +3345,205 @@ const handleGuestLogin = () => {
     avatarBg: 'from-slate-500 to-slate-700',
     remembered: false,
   };
-  setPersistedUser(null);
-  setSessionUser(guest);
-  setAuthError('');
+  enterLocalAccount(guest, {
+    remember: false,
+    allowStarterDemo: true,
+  });
 };
 
 const handleLogout = () => {
   setAuthToken('', false);
   setPersistedUser(null);
   setSessionUser(null);
+  resetWorkspaceForAccount(null, { isRemote: false });
   setMobileMenuOpen(false);
   setAuthPassword('');
   setAuthError('');
   showToast('Đã đăng xuất khỏi FocusFlow');
+};
+
+const applyAuthenticatedUser = async (res, fallbackPassword = '') => {
+  await completeRemoteAuth(res, {
+    remember: rememberAccount,
+    fallbackPassword,
+    toastMessagePrefix: 'Đăng nhập thành công',
+  });
+};
+
+const handleGoogleSignInClick = () => {
+  setAuthError('');
+  if (!dbConnected) {
+    setAuthError('Cần kết nối MongoDB Atlas để đăng nhập bằng Google.');
+    return;
+  }
+  if (!googleConfig.enabled || !googleConfig.clientId) {
+    setGoogleGuideOpen((o) => !o);
+    return;
+  }
+  const gOAuth2 = window.google?.accounts?.oauth2;
+  if (!gOAuth2) {
+    setAuthError('Chưa tải được Google Identity Services. Kiểm tra mạng và thử lại.');
+    return;
+  }
+  setGoogleLoading(true);
+  try {
+    const client = gOAuth2.initTokenClient({
+      client_id: googleConfig.clientId,
+      scope: 'openid email profile',
+      callback: async (tokenResponse) => {
+        if (!tokenResponse || tokenResponse.error || !tokenResponse.access_token) {
+          setGoogleLoading(false);
+          if (tokenResponse?.error && tokenResponse.error !== 'popup_closed_by_user') {
+            setAuthError('Đăng nhập Google không thành công hoặc đã bị hủy.');
+          }
+          return;
+        }
+        try {
+          const res = await api.googleLogin({ accessToken: tokenResponse.access_token });
+          await applyAuthenticatedUser(res);
+        } catch (err) {
+          setAuthError(err.message || 'Không thể xác thực tài khoản Google.');
+        } finally {
+          setGoogleLoading(false);
+        }
+      },
+      error_callback: () => {
+        setGoogleLoading(false);
+        setAuthError('Cửa sổ đăng nhập Google đã đóng hoặc bị chặn popup.');
+      },
+    });
+    client.requestAccessToken({ prompt: 'select_account' });
+  } catch {
+    setGoogleLoading(false);
+    setAuthError('Không thể khởi tạo đăng nhập Google.');
+  }
+};
+
+const openProfileModal = () => {
+  if (!sessionUser) return;
+  setProfileDraft({
+    name: sessionUser.name || '',
+    role: sessionUser.role || 'Thành viên',
+    bio: sessionUser.bio || '',
+    avatarBg: sessionUser.avatarBg || 'from-[#0A84FF] to-[#0071E3]',
+    avatarUrl: sessionUser.avatarUrl || '',
+    currentPassword: '',
+    newPassword: '',
+  });
+  setProfilePasswordOpen(false);
+  setProfileError('');
+  setProfileOpen(true);
+};
+
+const handleAvatarFileUpload = (e) => {
+  const file = e.target.files?.[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = () => {
+    if (typeof reader.result !== 'string') return;
+    const img = new window.Image();
+    img.onload = () => {
+      const size = 240;
+      const canvas = document.createElement('canvas');
+      canvas.width = size;
+      canvas.height = size;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return;
+      const minSide = Math.min(img.width, img.height);
+      const sx = (img.width - minSide) / 2;
+      const sy = (img.height - minSide) / 2;
+      ctx.drawImage(img, sx, sy, minSide, minSide, 0, 0, size, size);
+      const compressed = canvas.toDataURL('image/jpeg', 0.86);
+      setProfileDraft((prev) => ({ ...prev, avatarUrl: compressed }));
+    };
+    img.src = reader.result;
+  };
+  reader.readAsDataURL(file);
+  e.target.value = '';
+};
+
+const handleSaveProfile = async (e) => {
+  e.preventDefault();
+  const cleanName = profileDraft.name.trim();
+  if (cleanName.length < 2) {
+    setProfileError('Tên hiển thị cần ít nhất 2 ký tự.');
+    return;
+  }
+  const cleanRole = profileDraft.role.trim() || 'Thành viên';
+  const cleanBio = profileDraft.bio.trim();
+  const cleanAvatarUrl = profileDraft.avatarUrl.trim();
+  const newPassword = profileDraft.newPassword;
+
+  if (newPassword && newPassword.length < 4) {
+    setProfileError('Mật khẩu mới cần tối thiểu 4 ký tự.');
+    return;
+  }
+
+  setProfileError('');
+  if (isRemoteSyncReady) {
+    setProfileSaving(true);
+    try {
+      const res = await api.updateProfile({
+        name: cleanName,
+        role: cleanRole,
+        bio: cleanBio,
+        avatarBg: profileDraft.avatarBg,
+        avatarUrl: cleanAvatarUrl,
+        ...(newPassword
+          ? {
+              currentPassword: profileDraft.currentPassword,
+              newPassword,
+            }
+          : {}),
+      });
+      const updatedUser = {
+        ...sessionUser,
+        ...(res?.user || {}),
+        remembered: sessionUser?.remembered,
+      };
+      setSessionUser(updatedUser);
+      if (sessionUser?.remembered) {
+        setPersistedUser(updatedUser);
+      }
+      const emailKey = (updatedUser.email || '').toLowerCase();
+      setSavedAccounts((prev) =>
+        prev.map((a) =>
+          (a.email || '').toLowerCase() === emailKey || a.id === updatedUser.id
+            ? { ...a, ...updatedUser }
+            : a
+        )
+      );
+      setProfileOpen(false);
+      showToast('Đã cập nhật hồ sơ cá nhân!');
+    } catch (err) {
+      setProfileError(err.message || 'Không thể lưu hồ sơ.');
+    } finally {
+      setProfileSaving(false);
+    }
+    return;
+  }
+
+  const updatedLocal = {
+    ...sessionUser,
+    name: cleanName,
+    role: cleanRole,
+    bio: cleanBio,
+    avatarBg: profileDraft.avatarBg,
+    avatarUrl: cleanAvatarUrl,
+  };
+  setSessionUser(updatedLocal);
+  if (sessionUser?.remembered) {
+    setPersistedUser(updatedLocal);
+  }
+  setSavedAccounts((prev) =>
+    prev.map((a) =>
+      a.id === updatedLocal.id || (a.email && a.email === updatedLocal.email)
+        ? { ...a, ...updatedLocal }
+        : a
+    )
+  );
+  setProfileOpen(false);
+  showToast('Đã cập nhật hồ sơ cá nhân!');
 };
 
 const rootBgStyle = useMemo(() => {
@@ -2877,12 +3666,7 @@ return (
                   className="group flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-2xl bg-white/65 hover:bg-white/90 dark:bg-white/[0.08] dark:hover:bg-white/[0.14] border border-black/[0.06] dark:border-white/15 shadow-[inset_0_1px_0_rgba(255,255,255,0.7)] cursor-pointer apple-press"
                 >
                   <div className="flex items-center gap-3 min-w-0">
-                    <div
-                      className={`w-9 h-9 rounded-full bg-gradient-to-b ${acc.avatarBg || 'from-[#0A84FF] to-[#0071E3]'
-                        } text-white font-semibold text-sm flex items-center justify-center shrink-0 shadow-xs`}
-                    >
-                      {(acc.name || acc.email)[0].toUpperCase()}
-                    </div>
+                    {renderUserAvatar(acc, 'w-9 h-9', 'text-sm')}
                     <div className="min-w-0 text-left">
                       <div className="text-[13px] font-semibold tracking-[-0.01em] text-slate-900 dark:text-white truncate">
                         {acc.name}
@@ -2989,6 +3773,61 @@ return (
             </button>
           </form>
 
+          {/* Google Sign-In Divider & Button */}
+          <div className="flex flex-col gap-2.5 -mt-1">
+            <div className="flex items-center gap-2.5 text-[11px] text-slate-400 dark:text-slate-500">
+              <div className="flex-1 h-px bg-black/[0.08] dark:bg-white/10" />
+              <span>hoặc</span>
+              <div className="flex-1 h-px bg-black/[0.08] dark:bg-white/10" />
+            </div>
+
+            <button
+              type="button"
+              onClick={handleGoogleSignInClick}
+              disabled={googleLoading}
+              className="w-full h-11 rounded-full bg-white/80 hover:bg-white dark:bg-white/10 dark:hover:bg-white/15 border border-black/[0.08] dark:border-white/20 text-slate-800 dark:text-white text-[13.5px] font-semibold flex items-center justify-center gap-2.5 apple-press cursor-pointer shadow-[inset_0_1px_0_rgba(255,255,255,0.85),0_4px_14px_rgba(15,23,42,0.06)] disabled:opacity-60"
+            >
+              <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+                <path
+                  fill="#4285F4"
+                  d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z"
+                />
+                <path
+                  fill="#34A853"
+                  d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24Z"
+                />
+                <path
+                  fill="#FBBC05"
+                  d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14Z"
+                />
+                <path
+                  fill="#EA4335"
+                  d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96Z"
+                />
+              </svg>
+              <span>
+                {googleLoading ? 'Đang mở Google...' : 'Tiếp tục với Google'}
+              </span>
+            </button>
+
+            <div
+              className="apple-collapse"
+              data-open={googleGuideOpen ? 'true' : 'false'}
+              aria-hidden={!googleGuideOpen}
+            >
+              <div className="apple-collapse-inner">
+                <div className="rounded-2xl bg-amber-500/10 dark:bg-amber-400/10 border border-amber-400/30 p-3 text-[11px] text-slate-700 dark:text-slate-200 flex flex-col gap-1.5 leading-relaxed">
+                  <div className="font-bold text-amber-800 dark:text-amber-200">
+                    Cấu hình Google Sign-In (.env)
+                  </div>
+                  <p>
+                    Thêm <code className="px-1 py-0.5 rounded bg-black/5 dark:bg-white/10 font-mono-timer text-[10px]">GOOGLE_CLIENT_ID=...</code> vào file <code className="font-mono-timer text-[10px]">.env</code> (Authorized JavaScript Origin: <code className="font-mono-timer text-[10px]">http://localhost:5173</code>) rồi khởi động lại backend.
+                  </p>
+                </div>
+              </div>
+            </div>
+          </div>
+
           {/* Clean Apple Text Links */}
           <div className="flex flex-col items-center gap-2 pt-1 text-center">
             <button
@@ -3037,22 +3876,22 @@ return (
             >
               <Menu className="w-4 h-4" />
             </button>
-            <div className="flex items-center gap-2 min-w-0">
-              <div
-                className={`w-7 h-7 rounded-full bg-gradient-to-br ${sessionUser?.avatarBg || 'from-teal-500 to-indigo-600'
-                  } text-white font-bold text-xs flex items-center justify-center shrink-0 shadow-[inset_0_1px_1px_rgba(255,255,255,0.55)]`}
-              >
-                {(sessionUser?.name || 'B')[0].toUpperCase()}
-              </div>
+            <button
+              type="button"
+              onClick={openProfileModal}
+              title="Tùy chỉnh hồ sơ cá nhân"
+              className="flex items-center gap-2 min-w-0 text-left rounded-full py-0.5 pr-2 hover:bg-white/40 dark:hover:bg-white/10 transition-colors cursor-pointer"
+            >
+              {renderUserAvatar(sessionUser, 'w-7 h-7', 'text-xs')}
               <div className="min-w-0">
                 <div className="text-[13px] font-bold tracking-tight text-slate-900 dark:text-white truncate">
                   {sessionUser?.name}
                 </div>
                 <div className="text-[10px] text-slate-500 dark:text-slate-400 truncate leading-none">
-                  {sessionUser?.remembered ? 'Đã lưu' : sessionUser?.email}
+                  {sessionUser?.role || (sessionUser?.remembered ? 'Đã lưu' : sessionUser?.email)}
                 </div>
               </div>
-            </div>
+            </button>
           </div>
 
           <div className="flex items-center gap-1.5">
@@ -3095,31 +3934,46 @@ return (
           className={`${mobileMenuOpen
               ? 'fixed inset-y-3 left-3 z-50 w-[260px] flex animate-apple-drawer'
               : 'hidden lg:flex relative z-10'
-            } ${sidebarCollapsed ? 'lg:w-[76px] lg:mr-3' : ''} shrink-0 lg:h-full rounded-2xl ${GLASS_PANEL} p-3 flex-col justify-between gap-2.5 overflow-y-auto overflow-x-hidden liquid-scroll ${resizingPanel ? '' : 'transition-[width] duration-400 ease-[cubic-bezier(0.22,1.15,0.36,1)]'
+            } ${sidebarCollapsed ? 'lg:w-[76px] lg:mr-3' : ''} shrink-0 lg:h-full rounded-2xl ${GLASS_PANEL} p-2 flex-col overflow-hidden ${resizingPanel ? '' : 'transition-[width] duration-400 ease-[cubic-bezier(0.22,1.15,0.36,1)]'
             }`}
         >
+          <div
+            className={`liquid-scroll flex-1 min-h-0 w-full overflow-y-auto overflow-x-hidden flex flex-col justify-between gap-2.5 py-1 ${
+              sidebarCollapsed && !mobileMenuOpen ? 'px-1' : 'px-2'
+            }`}
+          >
           <div className="flex flex-col gap-3 min-w-0">
             {/* Tài khoản người dùng gọn gàng thay thế khối Logo */}
             {!sidebarCollapsed || mobileMenuOpen ? (
-              <div className="rounded-2xl backdrop-blur-xl bg-white/55 dark:bg-white/10 border border-white/70 dark:border-white/15 px-2.5 py-2 flex items-center justify-between gap-2 min-w-0 shadow-[inset_0_1px_1px_rgba(255,255,255,0.65)]">
-                <div className="flex items-center gap-2 min-w-0 flex-1">
-                  <div
-                    className={`w-8 h-8 rounded-full bg-gradient-to-br ${sessionUser?.avatarBg || 'from-teal-500 to-indigo-600'
-                      } text-white font-bold text-xs flex items-center justify-center shrink-0 shadow-xs`}
-                  >
-                    {(sessionUser?.name || 'B')[0].toUpperCase()}
-                  </div>
+              <div className="rounded-2xl bg-white/55 dark:bg-white/10 border border-white/70 dark:border-white/15 px-2 py-2 flex flex-wrap items-center justify-between gap-1.5 min-w-0 shadow-[inset_0_1px_1px_rgba(255,255,255,0.65)]">
+                <button
+                  type="button"
+                  onClick={openProfileModal}
+                  title="Tùy chỉnh hồ sơ cá nhân"
+                  aria-label="Mở hồ sơ cá nhân"
+                  className="group flex items-center gap-2 min-w-0 flex-1 text-left rounded-xl p-0.5 hover:bg-white/50 dark:hover:bg-white/10 transition-colors cursor-pointer"
+                >
+                  {renderUserAvatar(sessionUser, 'w-8 h-8', 'text-xs')}
                   <div className="min-w-0 flex-1">
-                    <div className="text-xs font-bold text-slate-900 dark:text-white truncate">
-                      {sessionUser?.name}
+                    <div className="text-xs font-bold text-slate-900 dark:text-white truncate flex items-center gap-1">
+                      <span className="truncate">{sessionUser?.name}</span>
+                      <Pencil className="w-2.5 h-2.5 text-slate-400 opacity-0 group-hover:opacity-100 transition-opacity shrink-0" />
                     </div>
                     <div className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
-                      {sessionUser?.remembered ? 'Đã lưu tài khoản' : sessionUser?.email}
+                      {sessionUser?.role || (sessionUser?.remembered ? 'Đã lưu tài khoản' : sessionUser?.email)}
                     </div>
                   </div>
-                </div>
+                </button>
 
                 <div className="flex items-center gap-0.5 shrink-0">
+                  <button
+                    onClick={openProfileModal}
+                    title="Tùy chỉnh Profile cá nhân"
+                    aria-label="Tùy chỉnh Profile cá nhân"
+                    className="p-1.5 rounded-xl hover:bg-white/75 dark:hover:bg-white/15 text-slate-600 dark:text-slate-200 transition-colors cursor-pointer"
+                  >
+                    <User className="w-3.5 h-3.5" />
+                  </button>
                   <button
                     onClick={() => setDarkMode((d) => !d)}
                     title={darkMode ? 'Chuyển sang Light Mode' : 'Chuyển sang Dark Mode'}
@@ -3149,12 +4003,11 @@ return (
             ) : (
               <div className="flex flex-col items-center gap-2">
                 <button
-                  onClick={handleLogout}
-                  title={`${sessionUser?.name} — Đăng xuất / Đổi tài khoản`}
-                  className={`w-9 h-9 rounded-full bg-gradient-to-br ${sessionUser?.avatarBg || 'from-teal-500 to-indigo-600'
-                    } text-white font-bold text-xs flex items-center justify-center cursor-pointer shadow-sm`}
+                  onClick={openProfileModal}
+                  title={`${sessionUser?.name} — Tùy chỉnh hồ sơ`}
+                  className="cursor-pointer rounded-full apple-press"
                 >
-                  {(sessionUser?.name || 'B')[0].toUpperCase()}
+                  {renderUserAvatar(sessionUser, 'w-9 h-9', 'text-xs')}
                 </button>
                 <button
                   onClick={() => setSidebarCollapsed(false)}
@@ -3260,7 +4113,7 @@ return (
           {/* Pomodoro Focus Timer Capsule Widget */}
           <div className="flex flex-col gap-2.5 min-w-0 shrink-0">
             {!sidebarCollapsed || mobileMenuOpen ? (
-              <div className="rounded-2xl backdrop-blur-xl bg-white/55 dark:bg-white/10 border border-white/70 dark:border-white/20 shadow-[inset_0_1px_1px_rgba(255,255,255,0.75),0_8px_24px_rgba(0,0,0,0.06)] p-3 flex flex-col gap-2 min-w-0 w-full overflow-hidden">
+              <div className="rounded-2xl bg-white/55 dark:bg-white/10 border border-white/70 dark:border-white/20 shadow-[inset_0_1px_1px_rgba(255,255,255,0.75),0_8px_24px_rgba(0,0,0,0.06)] p-3 flex flex-col gap-2 min-w-0 w-full overflow-hidden">
                 <div className="flex items-center justify-between gap-1.5 min-w-0">
                   <div className="flex items-center gap-1.5 min-w-0">
                     <span
@@ -3420,6 +4273,7 @@ return (
               </button>
             )}
           </div>
+          </div>
         </aside>
 
         {/* THANH KÉO THẢ ĐỘ RỘNG SIDEBAR ↔ KHU VỰC CHÍNH */}
@@ -3524,7 +4378,7 @@ return (
             <div key={activeTab} className="animate-apple-tab h-full">
               {/* TODAY / TASKS VIEW */}
               {(activeTab === 'today' || activeTab === 'tasks') && (
-                <div className="flex flex-col gap-5 max-w-4xl">
+                <div className="flex flex-col gap-5 w-full">
                   {activeTab === 'today' && (
                     <section className="flex flex-col gap-3">
                       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -3737,6 +4591,39 @@ return (
                       </div>
 
                       <div className="flex flex-wrap items-center gap-1.5">
+                        <div className="inline-flex items-center p-0.5 rounded-full bg-white/50 dark:bg-white/10 border border-white/65 dark:border-white/15 mr-0.5">
+                          <button
+                            type="button"
+                            onClick={() => setTaskViewMode('list')}
+                            title="Hiển thị dạng danh sách"
+                            aria-label="Hiển thị dạng danh sách"
+                            aria-pressed={taskViewMode !== 'cards'}
+                            className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold flex items-center gap-1 transition-all cursor-pointer ${
+                              taskViewMode !== 'cards'
+                                ? 'bg-white/90 dark:bg-white/20 text-indigo-700 dark:text-white shadow-xs'
+                                : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                            }`}
+                          >
+                            <ListChecks className="w-3 h-3" />
+                            <span>Danh sách</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setTaskViewMode('cards')}
+                            title="Hiển thị dạng thẻ"
+                            aria-label="Hiển thị dạng thẻ"
+                            aria-pressed={taskViewMode === 'cards'}
+                            className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold flex items-center gap-1 transition-all cursor-pointer ${
+                              taskViewMode === 'cards'
+                                ? 'bg-white/90 dark:bg-white/20 text-indigo-700 dark:text-white shadow-xs'
+                                : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                            }`}
+                          >
+                            <LayoutGrid className="w-3 h-3" />
+                            <span>Dạng thẻ</span>
+                          </button>
+                        </div>
+
                         <div className="inline-flex items-center p-0.5 rounded-full bg-white/50 dark:bg-white/10 border border-white/65 dark:border-white/15 mr-1">
                           <button
                             type="button"
@@ -3809,13 +4696,115 @@ return (
                                 </span>
                               </div>
 
-                              <div className="flex flex-col gap-2.5">
+                              <div
+                                className={
+                                  taskViewMode === 'cards'
+                                    ? 'grid grid-cols-1 sm:grid-cols-[repeat(auto-fill,minmax(250px,1fr))] gap-3'
+                                    : 'flex flex-col gap-2.5'
+                                }
+                              >
                                 {group.items.map((task) => {
                                   const proj = projectMap[task.projectId] || PROJECTS[1];
                                   const realTaskId = tempToRealTaskIdRef.current[task.id] || task.id;
                                   const linkedBlocks = dayBlocks.filter(
                                     (b) => b.taskId && (b.taskId === task.id || b.taskId === realTaskId)
                                   );
+
+                                  if (taskViewMode === 'cards') {
+                                    return (
+                                      <div
+                                        key={task.id}
+                                        className={`group rounded-2xl p-4 min-w-0 flex flex-col justify-between gap-3 ${GLASS_CARD} ${
+                                          task.done ? 'opacity-65' : ''
+                                        }`}
+                                      >
+                                        <div className="flex items-start justify-between gap-2 min-w-0">
+                                          <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                                            <span
+                                              className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${PRIORITY_STYLES[task.priority]}`}
+                                            >
+                                              {task.priority}
+                                            </span>
+                                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium bg-white/60 dark:bg-white/10 border border-white/60 dark:border-white/15 text-slate-700 dark:text-slate-200">
+                                              <span className={`w-1.5 h-1.5 rounded-full ${proj.dotClass}`} />
+                                              {proj.name}
+                                            </span>
+                                          </div>
+                                          <div className="flex items-center gap-1 shrink-0">
+                                            <button
+                                              type="button"
+                                              onClick={() => openEditTaskModal(task)}
+                                              title="Chỉnh sửa công việc"
+                                              className="opacity-85 sm:opacity-0 sm:group-hover:opacity-100 p-1 rounded-lg hover:bg-white/60 dark:hover:bg-white/15 text-slate-500 hover:text-indigo-600 transition-opacity cursor-pointer"
+                                            >
+                                              <Pencil className="w-3 h-3" />
+                                            </button>
+                                            <button
+                                              type="button"
+                                              onClick={() => handleDeleteTask(task.id)}
+                                              title="Xóa công việc"
+                                              className="opacity-85 sm:opacity-0 sm:group-hover:opacity-100 p-1 rounded-lg hover:bg-rose-500/15 text-slate-500 hover:text-rose-500 transition-opacity cursor-pointer"
+                                            >
+                                              <Trash2 className="w-3 h-3" />
+                                            </button>
+                                            <button
+                                              type="button"
+                                              onClick={() => toggleTaskDone(task.id)}
+                                              aria-label={task.done ? 'Đánh dấu chưa xong' : 'Đánh dấu hoàn thành'}
+                                              className={`w-[18px] h-[18px] rounded-md border flex items-center justify-center shrink-0 apple-press cursor-pointer ml-0.5 ${
+                                                task.done
+                                                  ? 'bg-emerald-500 border-emerald-400 text-white shadow-[0_0_8px_rgba(16,185,129,0.5)] animate-apple-pop'
+                                                  : 'border-slate-400/60 dark:border-white/30 bg-white/50 dark:bg-white/5 hover:border-indigo-500'
+                                              }`}
+                                            >
+                                              {task.done && <Check className="w-3 h-3" />}
+                                            </button>
+                                          </div>
+                                        </div>
+
+                                        <p
+                                          onClick={() => toggleTaskDone(task.id)}
+                                          className={`text-[13.5px] font-semibold leading-snug break-words [overflow-wrap:anywhere] cursor-pointer ${
+                                            task.done
+                                              ? 'line-through text-slate-500 dark:text-slate-400'
+                                              : 'text-slate-900 dark:text-white'
+                                          }`}
+                                        >
+                                          {task.title}
+                                        </p>
+
+                                        <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-white/45 dark:border-white/10 min-w-0">
+                                          <div className="flex flex-wrap items-center gap-1 min-w-0">
+                                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium bg-white/55 dark:bg-white/10 border border-white/60 dark:border-white/15 text-slate-600 dark:text-slate-300">
+                                              <Calendar className="w-2.5 h-2.5 shrink-0" />
+                                              {group.meta.short}
+                                            </span>
+                                            <span className="px-2 py-0.5 rounded-full text-[10px] font-medium bg-white/45 dark:bg-white/5 text-slate-600 dark:text-slate-300 max-w-full break-words [overflow-wrap:anywhere]">
+                                              #{task.tag}
+                                            </span>
+                                            {linkedBlocks.length > 0 && (
+                                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-indigo-500/15 text-indigo-700 dark:text-indigo-200 border border-indigo-400/25">
+                                                <Clock className="w-2.5 h-2.5 shrink-0" />
+                                                {linkedBlocks.map((b) => b.hour).join(', ')}
+                                              </span>
+                                            )}
+                                          </div>
+                                          {!task.done && (
+                                            <button
+                                              type="button"
+                                              onClick={() => handleScheduleTask(task)}
+                                              title="Đưa công việc lên lịch"
+                                              className="flex items-center gap-1 px-2.5 py-1 rounded-xl bg-white/65 hover:bg-indigo-500 hover:text-white text-slate-700 dark:bg-white/10 dark:hover:bg-indigo-500 dark:text-slate-200 border border-white/75 dark:border-white/20 text-[10.5px] font-semibold apple-press cursor-pointer shrink-0 shadow-2xs"
+                                            >
+                                              <CalendarPlus className="w-3 h-3" />
+                                              <span>Lên lịch</span>
+                                            </button>
+                                          )}
+                                        </div>
+                                      </div>
+                                    );
+                                  }
+
                                   return (
                                     <div
                                       key={task.id}
@@ -3965,7 +4954,7 @@ return (
                     ) : (
                       <div className="flex flex-col gap-2">
                         {filteredNotes.map((note) => {
-                          const isSelected = note.id === activeNote.id;
+                          const isSelected = note.id === activeNote?.id;
                           const linkedCount = note.linkedTaskIds?.length || 0;
                           return (
                             <div
@@ -4037,11 +5026,12 @@ return (
                   </div>
 
                   {/* DETAIL PANE: TRÌNH SOẠN THẢO KÍNH LỎNG */}
-                  <div
-                    key={activeNote.clientKey || activeNote.id}
-                    className={`${mobileNoteView === 'list' ? 'hidden md:flex' : 'flex animate-apple-tab'
-                      } flex-1 min-w-0 p-4 sm:p-6 flex-col gap-4 overflow-y-auto liquid-scroll`}
-                  >
+                  {activeNote ? (
+                    <div
+                      key={activeNote.clientKey || activeNote.id}
+                      className={`${mobileNoteView === 'list' ? 'hidden md:flex' : 'flex animate-apple-tab'
+                        } flex-1 min-w-0 p-4 sm:p-6 flex-col gap-4 overflow-y-auto liquid-scroll`}
+                    >
                     {/* Apple Notes Top Action Toolbar */}
                     <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-white/45 dark:border-white/10">
                       <div className="flex items-center gap-1.5">
@@ -4353,12 +5343,28 @@ return (
                       placeholder="Viết ý tưởng, nhật ký hoặc ghi chú cuộc họp tại đây..."
                     />
                   </div>
+                  ) : (
+                    <div
+                      className={`${mobileNoteView === 'list' ? 'hidden md:flex' : 'flex'
+                        } flex-1 min-w-0 p-6 flex-col items-center justify-center text-center gap-3 text-slate-500 dark:text-slate-400`}
+                    >
+                      <FileText className="w-8 h-8 opacity-60" />
+                      <p className="text-xs font-medium">Chưa có ghi chú nào trong tài khoản này.</p>
+                      <button
+                        type="button"
+                        onClick={handleCreateNote}
+                        className="px-4 py-2 rounded-full bg-[#0071E3] text-white text-xs font-semibold cursor-pointer apple-press"
+                      >
+                        + Tạo ghi chú đầu tiên
+                      </button>
+                    </div>
+                  )}
                 </div>
               )}
 
               {/* CALENDAR OVERVIEW — DẠNG LỊCH THÁNG TRỰC QUAN */}
               {activeTab === 'calendar' && (
-                <div className="flex flex-col gap-4 max-w-5xl">
+                <div className="flex flex-col gap-4 w-full">
                   <div className={`rounded-2xl p-4 sm:p-5 flex flex-wrap items-center justify-between gap-3 ${GLASS_CARD}`}>
                     <div className="flex flex-wrap items-center gap-2.5">
                       <div className="flex items-center gap-1 rounded-full bg-white/60 dark:bg-white/10 border border-white/75 dark:border-white/15 p-1">
@@ -4469,6 +5475,8 @@ return (
                               <div className="flex flex-col gap-1 min-w-0">
                                 {dayBlocks.slice(0, 3).map((b) => {
                                   const proj = projectMap[b.projectId] || PROJECTS[1];
+                                  const linkedTask = findLinkedTaskForBlock(b);
+                                  const isBlockDone = Boolean(linkedTask?.done);
                                   return (
                                     <button
                                       type="button"
@@ -4478,8 +5486,12 @@ return (
                                         setSelectedDate(cell.dateKey);
                                         openEditScheduleModal(b);
                                       }}
-                                      className={`w-full text-left px-1.5 py-0.5 rounded-md text-[10px] font-semibold truncate cursor-pointer ${proj.badgeClass}`}
-                                      title={`${b.hour} · ${b.title}`}
+                                      className={`w-full text-left px-1.5 py-0.5 rounded-md text-[10px] font-semibold truncate cursor-pointer transition-colors ${
+                                        isBlockDone
+                                          ? 'bg-emerald-500/15 dark:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 border border-emerald-400/40 line-through opacity-75'
+                                          : proj.badgeClass
+                                      }`}
+                                      title={`${b.hour} · ${b.title}${isBlockDone ? ' (Đã xong)' : ''}`}
                                     >
                                       {b.hour} {b.title}
                                     </button>
@@ -4732,15 +5744,23 @@ return (
                                   <span className="leading-none">{cell.dayNumber}</span>
                                   {(dayBlocks.length > 0 || dayTaskCount > 0) && (
                                     <span className="flex items-center gap-0.5">
-                                      {dayBlocks.slice(0, 3).map((b, idx) => (
-                                        <span
-                                          key={b.id || idx}
-                                          className={`w-1 h-1 rounded-full ${isSelectedCell
-                                              ? 'bg-white'
-                                              : (projectMap[b.projectId] || PROJECTS[1]).dotClass.split(' ')[0]
+                                      {dayBlocks.slice(0, 3).map((b, idx) => {
+                                        const isBlockDone = Boolean(findLinkedTaskForBlock(b)?.done);
+                                        return (
+                                          <span
+                                            key={b.id || idx}
+                                            className={`w-1 h-1 rounded-full ${
+                                              isSelectedCell
+                                                ? isBlockDone
+                                                  ? 'bg-emerald-200'
+                                                  : 'bg-white'
+                                                : isBlockDone
+                                                  ? 'bg-emerald-500'
+                                                  : (projectMap[b.projectId] || PROJECTS[1]).dotClass.split(' ')[0]
                                             }`}
-                                        />
-                                      ))}
+                                          />
+                                        );
+                                      })}
                                       {dayBlocks.length === 0 && dayTaskCount > 0 && (
                                         <span
                                           className={`w-1 h-1 rounded-full ${isSelectedCell ? 'bg-white/80' : 'bg-slate-400'
@@ -4811,23 +5831,66 @@ return (
                               );
                             }
                             const proj = projectMap[block.projectId] || PROJECTS[1];
+                            const linkedTask = findLinkedTaskForBlock(block);
+                            const isBlockDone = Boolean(linkedTask?.done);
                             items.push(
                               <div key={block.id} className="flex items-start gap-2.5 min-w-0">
-                                <span className="font-mono-timer text-[11px] font-semibold text-slate-600 dark:text-slate-300 w-11 pt-2.5 shrink-0">
+                                <span
+                                  className={`font-mono-timer text-[11px] font-semibold w-11 pt-2.5 shrink-0 transition-colors ${
+                                    isBlockDone
+                                      ? 'text-emerald-600/80 dark:text-emerald-400/80 line-through opacity-75'
+                                      : 'text-slate-600 dark:text-slate-300'
+                                  }`}
+                                >
                                   {block.hour}
                                 </span>
 
                                 <div
                                   onClick={() => openEditScheduleModal(block)}
-                                  className={`group flex-1 min-w-0 rounded-xl backdrop-blur-xl px-3 py-2 flex items-start justify-between gap-2 transition-all duration-300 hover:-translate-y-0.5 cursor-pointer ${proj.blockClass}`}
+                                  className={`group flex-1 min-w-0 rounded-xl backdrop-blur-xl px-3 py-2 flex items-start justify-between gap-2 transition-all duration-300 hover:-translate-y-0.5 cursor-pointer ${
+                                    isBlockDone
+                                      ? 'bg-emerald-500/12 dark:bg-emerald-500/15 border border-emerald-400/45 dark:border-emerald-400/30 text-slate-600 dark:text-slate-300 opacity-80'
+                                      : proj.blockClass
+                                  }`}
                                 >
-                                  <div className="min-w-0 flex-1">
-                                    <p className="text-xs font-semibold leading-snug break-words whitespace-normal [overflow-wrap:anywhere]">
-                                      {block.title}
-                                    </p>
-                                    <p className={`text-[10px] font-medium mt-0.5 break-words ${proj.metaClass}`}>
-                                      {block.hour} · {proj.name}
-                                    </p>
+                                  <div className="flex items-start gap-2 min-w-0 flex-1">
+                                    {linkedTask && (
+                                      <button
+                                        type="button"
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          toggleTaskDone(linkedTask.id);
+                                        }}
+                                        aria-label={isBlockDone ? 'Đánh dấu chưa xong' : 'Đánh dấu hoàn thành'}
+                                        title={isBlockDone ? 'Đánh dấu chưa xong' : 'Đánh dấu hoàn thành'}
+                                        className={`mt-0.5 w-4 h-4 rounded-full border flex items-center justify-center shrink-0 transition-all cursor-pointer apple-press ${
+                                          isBlockDone
+                                            ? 'bg-emerald-500 border-emerald-400 text-white shadow-[0_0_8px_rgba(16,185,129,0.45)] animate-apple-pop'
+                                            : 'border-current/35 bg-white/45 dark:bg-white/10 hover:border-emerald-500'
+                                        }`}
+                                      >
+                                        {isBlockDone && <Check className="w-2.5 h-2.5" strokeWidth={3} />}
+                                      </button>
+                                    )}
+                                    <div className="min-w-0 flex-1">
+                                      <p
+                                        className={`text-xs font-semibold leading-snug break-words whitespace-normal [overflow-wrap:anywhere] transition-colors ${
+                                          isBlockDone ? 'line-through text-slate-500 dark:text-slate-400' : ''
+                                        }`}
+                                      >
+                                        {block.title}
+                                      </p>
+                                      <p
+                                        className={`text-[10px] font-medium mt-0.5 break-words ${
+                                          isBlockDone
+                                            ? 'text-emerald-700/85 dark:text-emerald-300/85'
+                                            : proj.metaClass
+                                        }`}
+                                      >
+                                        {block.hour} · {proj.name}
+                                        {isBlockDone ? ' · Đã xong' : ''}
+                                      </p>
+                                    </div>
                                   </div>
                                   <div className="flex items-center gap-0.5 shrink-0">
                                     <button
@@ -4890,7 +5953,7 @@ return (
                     Tiện ích
                   </h2>
                   <span className="px-2 py-0.5 rounded-full bg-white/60 dark:bg-white/10 border border-white/70 dark:border-white/15 text-[10px] font-semibold text-slate-600 dark:text-slate-300 shrink-0">
-                    {enabledWidgets.length}/4
+                    {enabledWidgets.length}/5
                   </span>
                 </div>
 
@@ -4935,6 +5998,7 @@ return (
                         { id: 'stats', label: 'Thống kê' },
                         { id: 'hydration', label: 'Uống nước' },
                         { id: 'scratch', label: 'Nháp nhanh' },
+                        { id: 'links', label: 'Truy cập web' },
                       ].map((w) => {
                         const active = enabledWidgets.includes(w.id);
                         return (
@@ -5478,6 +6542,132 @@ return (
                             placeholder="Ghi vội ý tưởng hoặc đầu việc rồi lưu nhanh..."
                             className="w-full resize-none rounded-2xl bg-white/55 dark:bg-white/[0.06] border border-white/70 dark:border-white/15 px-3 py-2 text-xs text-slate-800 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:border-indigo-400"
                           />
+                        </div>
+                      )}
+
+                      {/* WIDGET 5: TRUY CẬP NHANH TRANG WEB LƯU SẴN */}
+                      {enabledWidgets.includes('links') && (
+                        <div className={`rounded-3xl p-3.5 min-w-0 flex flex-col gap-2.5 ${GLASS_CARD}`}>
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="flex items-center gap-2 min-w-0">
+                              <div className="w-7 h-7 rounded-xl bg-emerald-500/15 text-emerald-600 dark:text-emerald-300 flex items-center justify-center shrink-0">
+                                <Globe className="w-3.5 h-3.5" />
+                              </div>
+                              <div className="min-w-0">
+                                <span className="text-[11.5px] font-bold text-slate-800 dark:text-slate-100 truncate block">
+                                  Truy cập web nhanh
+                                </span>
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => setQuickLinkAddOpen((o) => !o)}
+                              aria-expanded={quickLinkAddOpen}
+                              className={`px-2.5 py-1 rounded-full border text-[10px] font-semibold flex items-center gap-1 transition-all cursor-pointer apple-press shrink-0 ${
+                                quickLinkAddOpen
+                                  ? 'bg-indigo-600 text-white border-indigo-500'
+                                  : 'bg-white/70 hover:bg-white dark:bg-white/10 dark:hover:bg-white/20 border-white/75 dark:border-white/15 text-indigo-700 dark:text-indigo-300'
+                              }`}
+                            >
+                              <Plus
+                                className={`w-3 h-3 apple-chevron ${quickLinkAddOpen ? 'rotate-45' : ''}`}
+                              />
+                              <span>{quickLinkAddOpen ? 'Đóng' : 'Thêm web'}</span>
+                            </button>
+                          </div>
+
+                          <div
+                            className={`apple-collapse ${quickLinkAddOpen ? 'mt-0' : '-mt-2.5'}`}
+                            data-open={quickLinkAddOpen ? 'true' : 'false'}
+                            aria-hidden={!quickLinkAddOpen}
+                          >
+                            <div className="apple-collapse-inner">
+                              <form
+                                onSubmit={handleAddQuickLink}
+                                className="rounded-2xl bg-white/55 dark:bg-white/[0.06] border border-white/70 dark:border-white/15 p-2.5 flex flex-col gap-2"
+                              >
+                                <input
+                                  type="text"
+                                  value={quickLinkTitleInput}
+                                  onChange={(e) => setQuickLinkTitleInput(e.target.value)}
+                                  placeholder="Tên trang web (vd: Notion)..."
+                                  aria-label="Tên trang web"
+                                  className="w-full px-2.5 py-1.5 rounded-xl bg-white/75 dark:bg-white/10 border border-white/75 dark:border-white/15 text-[11px] text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:border-indigo-400"
+                                />
+                                <div className="flex items-center gap-1.5 min-w-0">
+                                  <input
+                                    type="text"
+                                    value={quickLinkUrlInput}
+                                    onChange={(e) => setQuickLinkUrlInput(e.target.value)}
+                                    placeholder="https://notion.so..."
+                                    aria-label="URL trang web"
+                                    className="w-0 flex-1 min-w-0 px-2.5 py-1.5 rounded-xl bg-white/75 dark:bg-white/10 border border-white/75 dark:border-white/15 text-[11px] text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:border-indigo-400"
+                                  />
+                                  <button
+                                    type="submit"
+                                    className="px-3 py-1.5 rounded-xl bg-[#0071E3] hover:bg-[#0077ED] text-white text-[10.5px] font-semibold cursor-pointer shrink-0 apple-press"
+                                  >
+                                    Lưu
+                                  </button>
+                                </div>
+                              </form>
+                            </div>
+                          </div>
+
+                          {quickLinks.length === 0 ? (
+                            <p className="text-[11px] text-slate-500 dark:text-slate-400 text-center py-2">
+                              Chưa có trang web nào. Bấm "+ Thêm web" để lưu lối tắt.
+                            </p>
+                          ) : (
+                            <div className="grid grid-cols-2 gap-2 min-w-0">
+                              {quickLinks.map((item) => {
+                                const host = getQuickLinkHostname(item.url);
+                                return (
+                                  <a
+                                    key={item.id}
+                                    href={item.url}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    title={`${item.title} (${host})`}
+                                    className="group relative flex items-center gap-2 p-2 rounded-2xl bg-white/55 hover:bg-white/85 dark:bg-white/[0.06] dark:hover:bg-white/15 border border-white/70 dark:border-white/15 min-w-0 transition-all duration-200 apple-press"
+                                  >
+                                    <div className="w-7 h-7 rounded-xl bg-white/85 dark:bg-white/10 border border-white/80 dark:border-white/15 flex items-center justify-center shrink-0 overflow-hidden shadow-2xs">
+                                      <img
+                                        src={`https://www.google.com/s2/favicons?domain=${encodeURIComponent(host)}&sz=64`}
+                                        alt=""
+                                        className="w-4 h-4 rounded-xs object-contain"
+                                        onError={(e) => {
+                                          e.currentTarget.style.display = 'none';
+                                        }}
+                                      />
+                                    </div>
+                                    <div className="min-w-0 flex-1 pr-3">
+                                      <div className="text-[11px] font-bold text-slate-800 dark:text-slate-100 truncate leading-tight">
+                                        {item.title}
+                                      </div>
+                                      <div className="text-[9.5px] text-slate-500 dark:text-slate-400 truncate mt-0.5 flex items-center gap-0.5">
+                                        <span className="truncate">{host}</span>
+                                        <ExternalLink className="w-2.5 h-2.5 opacity-0 group-hover:opacity-75 transition-opacity shrink-0" />
+                                      </div>
+                                    </div>
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.preventDefault();
+                                        e.stopPropagation();
+                                        handleRemoveQuickLink(item.id);
+                                      }}
+                                      aria-label={`Xóa ${item.title}`}
+                                      title="Xóa khỏi truy cập nhanh"
+                                      className="absolute top-1.5 right-1.5 opacity-0 group-hover:opacity-100 p-0.5 rounded-full hover:bg-rose-500/15 text-slate-400 hover:text-rose-500 transition-opacity cursor-pointer"
+                                    >
+                                      <X className="w-3 h-3" />
+                                    </button>
+                                  </a>
+                                );
+                              })}
+                            </div>
+                          )}
                         </div>
                       )}
                     </div>
@@ -6065,6 +7255,12 @@ return (
                 setBgPresetId('aqua-lavender');
                 setCustomBgUrl('');
                 setCustomUrlInput('');
+                commitPreferencesToServer({
+                  glassOpacity: 45,
+                  glassBlur: 32,
+                  bgPresetId: 'aqua-lavender',
+                  customBgUrl: '',
+                });
                 showToast('Đã khôi phục mặc định');
               }}
               title="Khôi phục mặc định"
@@ -6088,18 +7284,41 @@ return (
               Độ trong suốt hiệu ứng
             </span>
             <span className="font-mono-timer font-semibold text-indigo-700 dark:text-indigo-300">
-              {100 - glassOpacity}% trong suốt
+              {Math.max(10, Math.min(85, 100 - glassOpacity))}% trong suốt
             </span>
           </div>
-          <input
-            type="range"
-            min={10}
-            max={85}
-            step={1}
-            value={100 - glassOpacity}
-            onChange={(e) => setGlassOpacity(100 - Number(e.target.value))}
-            className="w-full accent-indigo-600 cursor-pointer h-1.5"
-          />
+          <div className="relative h-6 flex items-center touch-none select-none">
+            <div className="w-full h-1.5 rounded-full bg-slate-900/12 dark:bg-white/15 overflow-hidden">
+              <div
+                className="h-full rounded-full bg-indigo-600 dark:bg-indigo-400"
+                style={{
+                  width: `${Math.max(0, Math.min(100, ((100 - glassOpacity - 10) / 75) * 100))}%`,
+                }}
+              />
+            </div>
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-4 h-4 rounded-full bg-white border-2 border-indigo-600 dark:border-indigo-400 shadow-md"
+              style={{
+                left: `${Math.max(0, Math.min(100, ((100 - glassOpacity - 10) / 75) * 100))}%`,
+              }}
+            />
+            <input
+              type="range"
+              min={10}
+              max={85}
+              step={1}
+              value={Math.max(10, Math.min(85, 100 - glassOpacity))}
+              aria-label="Độ trong suốt hiệu ứng"
+              onPointerDown={beginPrefDrag}
+              onTouchStart={beginPrefDrag}
+              onChange={(e) => {
+                prefDirtyAtRef.current = Date.now();
+                setGlassOpacity(100 - Number(e.target.value));
+              }}
+              className="absolute inset-0 w-full h-full opacity-0 cursor-pointer touch-none"
+            />
+          </div>
           <div className="flex items-center justify-between gap-1.5 pt-0.5">
             {[
               { label: 'Mờ đục', opacity: 72 },
@@ -6108,7 +7327,10 @@ return (
             ].map((preset) => (
               <button
                 key={preset.label}
-                onClick={() => setGlassOpacity(preset.opacity)}
+                onClick={() => {
+                  prefDirtyAtRef.current = Date.now();
+                  setGlassOpacity(preset.opacity);
+                }}
                 className={`flex-1 py-1 rounded-lg text-[10px] font-semibold border transition-all cursor-pointer ${Math.abs(glassOpacity - preset.opacity) <= 3
                     ? 'bg-indigo-600/90 text-white border-indigo-400'
                     : 'bg-white/50 hover:bg-white/75 dark:bg-white/10 dark:hover:bg-white/20 border-white/60 dark:border-white/15 text-slate-700 dark:text-slate-200'
@@ -6130,15 +7352,38 @@ return (
               {glassBlur}px
             </span>
           </div>
-          <input
-            type="range"
-            min={6}
-            max={48}
-            step={2}
-            value={glassBlur}
-            onChange={(e) => setGlassBlur(Number(e.target.value))}
-            className="w-full accent-indigo-600 cursor-pointer h-1.5"
-          />
+          <div className="relative h-6 flex items-center touch-none select-none">
+            <div className="w-full h-1.5 rounded-full bg-slate-900/12 dark:bg-white/15 overflow-hidden">
+              <div
+                className="h-full rounded-full bg-indigo-600 dark:bg-indigo-400"
+                style={{
+                  width: `${Math.max(0, Math.min(100, ((glassBlur - 6) / 42) * 100))}%`,
+                }}
+              />
+            </div>
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-4 h-4 rounded-full bg-white border-2 border-indigo-600 dark:border-indigo-400 shadow-md"
+              style={{
+                left: `${Math.max(0, Math.min(100, ((glassBlur - 6) / 42) * 100))}%`,
+              }}
+            />
+            <input
+              type="range"
+              min={6}
+              max={48}
+              step={1}
+              value={Math.max(6, Math.min(48, glassBlur))}
+              aria-label="Độ nhòe kính"
+              onPointerDown={beginPrefDrag}
+              onTouchStart={beginPrefDrag}
+              onChange={(e) => {
+                prefDirtyAtRef.current = Date.now();
+                setGlassBlur(Number(e.target.value));
+              }}
+              className="absolute inset-0 w-full h-full opacity-0 cursor-pointer touch-none"
+            />
+          </div>
         </div>
 
         {/* Thay đổi nền */}
@@ -6152,7 +7397,10 @@ return (
               return (
                 <button
                   key={p.id}
-                  onClick={() => setBgPresetId(p.id)}
+                  onClick={() => {
+                    setBgPresetId(p.id);
+                    commitPreferencesToServer({ bgPresetId: p.id });
+                  }}
                   className={`group flex flex-col gap-1 p-1.5 rounded-xl border text-left transition-all cursor-pointer ${selected
                       ? 'border-indigo-500 bg-white/75 dark:bg-white/20 shadow-sm'
                       : 'border-white/60 dark:border-white/15 bg-white/35 hover:bg-white/60 dark:bg-white/5 dark:hover:bg-white/10'
@@ -6208,6 +7456,10 @@ return (
                 onClick={() => {
                   setCustomBgUrl('');
                   setBgPresetId('aqua-lavender');
+                  commitPreferencesToServer({
+                    customBgUrl: '',
+                    bgPresetId: 'aqua-lavender',
+                  });
                 }}
                 className="py-1.5 px-2.5 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 text-rose-700 dark:text-rose-300 text-[11px] font-semibold cursor-pointer"
               >
@@ -6215,6 +7467,264 @@ return (
               </button>
             )}
           </div>
+        </div>
+      </div>
+    )}
+
+    {/* MODAL: TÙY CHỈNH PROFILE CÁ NHÂN */}
+    {profileOpen && sessionUser && (
+      <div
+        onClick={() => setProfileOpen(false)}
+        className="fixed inset-0 z-50 bg-slate-950/35 backdrop-blur-md flex items-center justify-center p-4 animate-apple-backdrop"
+      >
+        <div
+          onClick={(e) => e.stopPropagation()}
+          className={`w-full max-w-md max-h-[calc(100vh-32px)] overflow-y-auto liquid-scroll rounded-3xl ${GLASS_PANEL} p-5 flex flex-col gap-4 animate-apple-sheet`}
+        >
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                Tùy chỉnh hồ sơ cá nhân
+              </h3>
+              <p className="text-[11.5px] text-slate-500 dark:text-slate-400">
+                Cập nhật ảnh đại diện, tên hiển thị, vai trò và bảo mật
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setProfileOpen(false)}
+              aria-label="Đóng hồ sơ cá nhân"
+              className="p-1.5 rounded-xl hover:bg-white/60 dark:hover:bg-white/10 text-slate-500 cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+
+          <form onSubmit={handleSaveProfile} className="flex flex-col gap-3.5">
+            {/* Avatar Preview + Actions */}
+            <div className="rounded-2xl bg-white/45 dark:bg-white/[0.06] border border-white/65 dark:border-white/15 p-3.5 flex items-center gap-3.5">
+              {renderUserAvatar(
+                {
+                  name: profileDraft.name || sessionUser.name,
+                  email: sessionUser.email,
+                  avatarBg: profileDraft.avatarBg,
+                  avatarUrl: profileDraft.avatarUrl,
+                },
+                'w-16 h-16 ring-2 ring-white/80 dark:ring-white/20',
+                'text-xl'
+              )}
+              <div className="min-w-0 flex-1 flex flex-col gap-2">
+                <div className="min-w-0">
+                  <div className="text-xs font-bold text-slate-900 dark:text-white truncate">
+                    {profileDraft.name || sessionUser.name}
+                  </div>
+                  <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate flex items-center gap-1.5">
+                    <span className="truncate">{sessionUser.email}</span>
+                    {sessionUser.authProvider === 'google' && (
+                      <span className="px-1.5 py-0.5 rounded-full bg-indigo-500/15 text-indigo-700 dark:text-indigo-200 text-[9.5px] font-bold shrink-0">
+                        Google
+                      </span>
+                    )}
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <label className="px-2.5 py-1 rounded-full bg-white/75 hover:bg-white dark:bg-white/10 dark:hover:bg-white/20 border border-white/75 dark:border-white/15 text-[10.5px] font-semibold text-indigo-700 dark:text-indigo-200 inline-flex items-center gap-1 cursor-pointer apple-press">
+                    <Camera className="w-3 h-3" />
+                    <span>Tải ảnh</span>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      onChange={handleAvatarFileUpload}
+                      className="hidden"
+                    />
+                  </label>
+                  {profileDraft.avatarUrl && (
+                    <button
+                      type="button"
+                      onClick={() => setProfileDraft((prev) => ({ ...prev, avatarUrl: '' }))}
+                      className="px-2.5 py-1 rounded-full bg-rose-500/15 hover:bg-rose-500/25 text-rose-700 dark:text-rose-300 text-[10.5px] font-semibold cursor-pointer apple-press"
+                    >
+                      Xóa ảnh
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            {/* Avatar Gradient Swatches */}
+            <div className="flex flex-col gap-1.5">
+              <span className="text-[11px] font-semibold text-slate-700 dark:text-slate-200">
+                Màu nền Avatar mặc định
+              </span>
+              <div className="flex flex-wrap items-center gap-2">
+                {AVATAR_BG_PRESETS.map((g) => {
+                  const selected = profileDraft.avatarBg === g.cls;
+                  return (
+                    <button
+                      type="button"
+                      key={g.id}
+                      title={g.label}
+                      onClick={() =>
+                        setProfileDraft((prev) => ({ ...prev, avatarBg: g.cls }))
+                      }
+                      className={`w-7 h-7 rounded-full bg-gradient-to-br ${g.cls} flex items-center justify-center cursor-pointer transition-transform apple-press ${
+                        selected
+                          ? 'ring-2 ring-offset-2 ring-[#0071E3] scale-110'
+                          : 'opacity-80 hover:opacity-100'
+                      }`}
+                    >
+                      {selected && <Check className="w-3.5 h-3.5 text-white" />}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Avatar Image Link */}
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-200 mb-1">
+                Link ảnh đại diện (tùy chọn)
+              </label>
+              <input
+                type="text"
+                value={profileDraft.avatarUrl}
+                onChange={(e) =>
+                  setProfileDraft((prev) => ({ ...prev, avatarUrl: e.target.value }))
+                }
+                placeholder="https://... hoặc tải ảnh từ máy ở trên"
+                className="w-full px-3 py-2 rounded-2xl bg-white/65 dark:bg-white/10 border border-white/70 dark:border-white/15 text-xs focus:outline-none focus:border-indigo-400"
+              />
+            </div>
+
+            {/* Name + Role */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-200 mb-1">
+                  Tên hiển thị
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={profileDraft.name}
+                  onChange={(e) =>
+                    setProfileDraft((prev) => ({ ...prev, name: e.target.value }))
+                  }
+                  placeholder="Tên của bạn..."
+                  aria-label="Tên hiển thị"
+                  className="w-full px-3 py-2 rounded-2xl bg-white/65 dark:bg-white/10 border border-white/70 dark:border-white/15 text-xs focus:outline-none focus:border-indigo-400"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-200 mb-1">
+                  Vai trò / Chức danh
+                </label>
+                <input
+                  type="text"
+                  value={profileDraft.role}
+                  onChange={(e) =>
+                    setProfileDraft((prev) => ({ ...prev, role: e.target.value }))
+                  }
+                  placeholder="Vd: Designer, Sinh viên..."
+                  aria-label="Vai trò"
+                  className="w-full px-3 py-2 rounded-2xl bg-white/65 dark:bg-white/10 border border-white/70 dark:border-white/15 text-xs focus:outline-none focus:border-indigo-400"
+                />
+              </div>
+            </div>
+
+            {/* Bio */}
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-200 mb-1">
+                Giới thiệu ngắn / Châm ngôn
+              </label>
+              <textarea
+                rows={2}
+                maxLength={220}
+                value={profileDraft.bio}
+                onChange={(e) =>
+                  setProfileDraft((prev) => ({ ...prev, bio: e.target.value }))
+                }
+                placeholder="Mục tiêu hoặc câu nhắc tạo cảm hứng mỗi ngày..."
+                aria-label="Giới thiệu ngắn"
+                className="w-full resize-none px-3 py-2 rounded-2xl bg-white/65 dark:bg-white/10 border border-white/70 dark:border-white/15 text-xs focus:outline-none focus:border-indigo-400"
+              />
+            </div>
+
+            {/* Change / Set Password (Remote Synced Users) */}
+            {isRemoteSyncReady && (
+              <div className="flex flex-col">
+                <button
+                  type="button"
+                  onClick={() => setProfilePasswordOpen((o) => !o)}
+                  className="self-start text-[11px] font-semibold text-indigo-700 dark:text-indigo-300 hover:underline flex items-center gap-1 cursor-pointer"
+                >
+                  <span>
+                    {sessionUser.hasPassword === false
+                      ? '+ Đặt mật khẩu đăng nhập bằng email'
+                      : 'Đổi mật khẩu tài khoản'}
+                  </span>
+                </button>
+                <div
+                  className="apple-collapse"
+                  data-open={profilePasswordOpen ? 'true' : 'false'}
+                  aria-hidden={!profilePasswordOpen}
+                >
+                  <div className="apple-collapse-inner">
+                    <div className="pt-2 grid grid-cols-1 gap-2">
+                      {sessionUser.hasPassword !== false && (
+                        <input
+                          type="password"
+                          value={profileDraft.currentPassword}
+                          onChange={(e) =>
+                            setProfileDraft((prev) => ({
+                              ...prev,
+                              currentPassword: e.target.value,
+                            }))
+                          }
+                          placeholder="Mật khẩu hiện tại..."
+                          className="w-full px-3 py-2 rounded-2xl bg-white/65 dark:bg-white/10 border border-white/70 dark:border-white/15 text-xs focus:outline-none focus:border-indigo-400"
+                        />
+                      )}
+                      <input
+                        type="password"
+                        value={profileDraft.newPassword}
+                        onChange={(e) =>
+                          setProfileDraft((prev) => ({
+                            ...prev,
+                            newPassword: e.target.value,
+                          }))
+                        }
+                        placeholder="Mật khẩu mới (tối thiểu 4 ký tự)..."
+                        className="w-full px-3 py-2 rounded-2xl bg-white/65 dark:bg-white/10 border border-white/70 dark:border-white/15 text-xs focus:outline-none focus:border-indigo-400"
+                      />
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {profileError && (
+              <p className="text-[11.5px] font-medium text-rose-600 dark:text-rose-400">
+                {profileError}
+              </p>
+            )}
+
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setProfileOpen(false)}
+                className="px-4 py-2 rounded-full bg-white/55 hover:bg-white/80 dark:bg-white/10 dark:hover:bg-white/15 border border-white/70 dark:border-white/15 text-xs font-semibold cursor-pointer"
+              >
+                Hủy
+              </button>
+              <button
+                type="submit"
+                disabled={profileSaving}
+                className="px-5 py-2 rounded-full bg-[#0071E3] hover:bg-[#0077ED] disabled:opacity-60 text-white text-xs font-semibold cursor-pointer shadow-md apple-press"
+              >
+                {profileSaving ? 'Đang lưu...' : 'Lưu hồ sơ'}
+              </button>
+            </div>
+          </form>
         </div>
       </div>
     )}
