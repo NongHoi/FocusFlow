@@ -1,0 +1,26 @@
+import mongoose from 'mongoose';
+
+const preferencesSchema = new mongoose.Schema(
+  {
+    darkMode: { type: Boolean, default: false },
+    glassOpacity: { type: Number, default: 45, min: 10, max: 85 },
+    glassBlur: { type: Number, default: 32, min: 6, max: 48 },
+    bgPresetId: { type: String, default: 'aqua-lavender' },
+    customBgUrl: { type: String, default: '' },
+  },
+  { _id: false }
+);
+
+const userSchema = new mongoose.Schema(
+  {
+    name: { type: String, required: true, trim: true },
+    email: { type: String, required: true, unique: true, lowercase: true, trim: true },
+    passwordHash: { type: String, required: true },
+    avatarBg: { type: String, default: 'from-[#0A84FF] to-[#0071E3]' },
+    preferences: { type: preferencesSchema, default: () => ({}) },
+  },
+  { timestamps: true }
+);
+
+export const User = mongoose.model('User', userSchema);
+

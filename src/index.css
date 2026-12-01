@@ -1,0 +1,393 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-sans: 'Bricolage Grotesque', system-ui, -apple-system, sans-serif;
+}
+
+@layer base {
+  html,
+  body,
+  input,
+  textarea,
+  select,
+  button {
+    font-family: 'Bricolage Grotesque', system-ui, -apple-system, sans-serif;
+  }
+  .font-mono-timer {
+    font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+  }
+}
+
+@keyframes auroraFloat1 {
+  0%, 100% {
+    transform: translate(0px, 0px) scale(1);
+  }
+  33% {
+    transform: translate(40px, -28px) scale(1.08);
+  }
+  66% {
+    transform: translate(-24px, 22px) scale(0.95);
+  }
+}
+
+@keyframes auroraFloat2 {
+  0%, 100% {
+    transform: translate(0px, 0px) scale(1);
+  }
+  33% {
+    transform: translate(-36px, 30px) scale(1.06);
+  }
+  66% {
+    transform: translate(28px, -22px) scale(0.94);
+  }
+}
+
+.animate-aurora-1 {
+  animation: auroraFloat1 18s ease-in-out infinite;
+}
+
+.animate-aurora-2 {
+  animation: auroraFloat2 22s ease-in-out infinite;
+}
+
+.liquid-scroll::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+
+.liquid-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.liquid-scroll::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.35);
+  border-radius: 9999px;
+}
+
+.liquid-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(148, 163, 184, 0.55);
+}
+
+.liquid-panel {
+  backdrop-filter: blur(var(--glass-blur, 32px)) saturate(160%);
+  -webkit-backdrop-filter: blur(var(--glass-blur, 32px)) saturate(160%);
+  background-color: var(--glass-bg, rgba(255, 255, 255, 0.45));
+}
+
+.liquid-card {
+  backdrop-filter: blur(calc(var(--glass-blur, 32px) * 0.75)) saturate(155%);
+  -webkit-backdrop-filter: blur(calc(var(--glass-blur, 32px) * 0.75)) saturate(155%);
+  background-color: var(--glass-card-bg, rgba(255, 255, 255, 0.48));
+}
+
+.liquid-card:hover {
+  background-color: var(--glass-card-hover, rgba(255, 255, 255, 0.65));
+}
+
+:root {
+  --apple-spring: cubic-bezier(0.22, 1.12, 0.36, 1);
+  --apple-smooth: cubic-bezier(0.22, 1, 0.36, 1);
+  --apple-ease: cubic-bezier(0.25, 1, 0.5, 1);
+}
+
+@keyframes appleBackdropIn {
+  0% {
+    opacity: 0;
+  }
+  100% {
+    opacity: 1;
+  }
+}
+
+@keyframes appleSheetIn {
+  0% {
+    opacity: 0;
+    transform: translateY(14px) scale(0.955);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes appleFullscreenIn {
+  0% {
+    opacity: 0;
+    transform: scale(0.92) translateY(18px);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+@keyframes appleTabIn {
+  0% {
+    opacity: 0;
+    transform: translateY(8px) scale(0.992);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes appleDrawerIn {
+  0% {
+    opacity: 0;
+    transform: translateX(-20px) scale(0.975);
+  }
+  100% {
+    opacity: 1;
+    transform: translateX(0) scale(1);
+  }
+}
+
+@keyframes appleCheckPop {
+  0% {
+    transform: scale(0.72);
+  }
+  55% {
+    transform: scale(1.14);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+@keyframes appleToastIn {
+  0% {
+    opacity: 0;
+    transform: translateY(14px) scale(0.92);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.animate-apple-backdrop {
+  animation: appleBackdropIn 0.28s var(--apple-ease) both;
+}
+
+.animate-apple-sheet {
+  animation: appleSheetIn 0.4s var(--apple-spring) both;
+  will-change: transform, opacity;
+}
+
+.animate-apple-fullscreen {
+  animation: appleFullscreenIn 0.44s var(--apple-smooth) both;
+  will-change: transform, opacity;
+}
+
+.animate-apple-tab {
+  animation: appleTabIn 0.34s var(--apple-smooth) both;
+}
+
+.animate-apple-drawer {
+  animation: appleDrawerIn 0.38s var(--apple-spring) both;
+}
+
+.animate-apple-pop {
+  animation: appleCheckPop 0.34s var(--apple-spring) both;
+}
+
+.animate-apple-toast {
+  animation: appleToastIn 0.38s var(--apple-spring) both;
+}
+
+.apple-collapse {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  visibility: hidden;
+  transform: translateY(-6px) scale(0.985);
+  transform-origin: top center;
+  pointer-events: none;
+  transition:
+    grid-template-rows 0.44s var(--apple-smooth),
+    opacity 0.28s var(--apple-ease),
+    transform 0.44s var(--apple-smooth),
+    visibility 0.44s;
+}
+
+.apple-collapse[data-open='true'] {
+  grid-template-rows: 1fr;
+  opacity: 1;
+  visibility: visible;
+  transform: translateY(0) scale(1);
+  pointer-events: auto;
+}
+
+.apple-collapse-inner {
+  overflow: hidden;
+  min-height: 0;
+}
+
+.apple-chevron {
+  transition: transform 0.38s var(--apple-smooth);
+}
+
+.apple-spring-slide {
+  transition: transform 0.46s var(--apple-spring), width 0.36s var(--apple-spring), opacity 0.25s ease;
+  will-change: transform;
+}
+
+.apple-press {
+  transition: transform 0.28s var(--apple-spring), background-color 0.25s var(--apple-ease), border-color 0.25s ease, box-shadow 0.28s ease;
+}
+
+.apple-press:active {
+  transform: scale(0.95);
+}
+
+.apple-lyric-stage {
+  mask-image: linear-gradient(
+    to bottom,
+    transparent 0%,
+    black 15%,
+    black 85%,
+    transparent 100%
+  );
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    transparent 0%,
+    black 15%,
+    black 85%,
+    transparent 100%
+  );
+}
+
+.apple-lyric-line {
+  transform-origin: left center;
+  transition:
+    transform 0.52s var(--apple-smooth),
+    opacity 0.44s var(--apple-ease),
+    filter 0.48s var(--apple-smooth),
+    color 0.36s var(--apple-ease),
+    background-color 0.38s var(--apple-ease),
+    border-color 0.38s var(--apple-ease),
+    box-shadow 0.46s var(--apple-smooth);
+  will-change: transform, opacity, filter;
+}
+
+.apple-karaoke-word {
+  display: inline-block;
+  --karaoke-done: #0f172a;
+  --karaoke-todo: rgba(15, 23, 42, 0.3);
+  color: transparent;
+  background-image: linear-gradient(
+    90deg,
+    var(--karaoke-done) 0%,
+    var(--karaoke-done) calc(var(--word-fill, 0%) - 2%),
+    var(--karaoke-todo) calc(var(--word-fill, 0%) + 12%),
+    var(--karaoke-todo) 100%
+  );
+  -webkit-background-clip: text;
+  background-clip: text;
+  transition: transform 0.32s var(--apple-smooth), filter 0.32s ease;
+  will-change: transform;
+}
+
+.dark .apple-karaoke-word {
+  --karaoke-done: #ffffff;
+  --karaoke-todo: rgba(255, 255, 255, 0.34);
+}
+
+.apple-lyric-stage {
+  mask-image: linear-gradient(
+    to bottom,
+    transparent 0%,
+    black 15%,
+    black 85%,
+    transparent 100%
+  );
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    transparent 0%,
+    black 15%,
+    black 85%,
+    transparent 100%
+  );
+}
+
+.apple-lyric-line {
+  transform-origin: left center;
+  transition:
+    transform 0.52s var(--apple-smooth),
+    opacity 0.44s var(--apple-ease),
+    filter 0.48s var(--apple-smooth),
+    color 0.36s var(--apple-ease),
+    background-color 0.38s var(--apple-ease),
+    border-color 0.38s var(--apple-ease),
+    box-shadow 0.46s var(--apple-smooth);
+  will-change: transform, opacity, filter;
+}
+
+.apple-karaoke-word {
+  display: inline-block;
+  --karaoke-done: #0f172a;
+  --karaoke-todo: rgba(15, 23, 42, 0.3);
+  color: transparent;
+  background-image: linear-gradient(
+    90deg,
+    var(--karaoke-done) 0%,
+    var(--karaoke-done) calc(var(--word-fill, 0%) - 2%),
+    var(--karaoke-todo) calc(var(--word-fill, 0%) + 12%),
+    var(--karaoke-todo) 100%
+  );
+  -webkit-background-clip: text;
+  background-clip: text;
+  transition: transform 0.32s var(--apple-smooth), filter 0.32s ease;
+  will-change: transform;
+}
+
+.dark .apple-karaoke-word {
+  --karaoke-done: #ffffff;
+  --karaoke-todo: rgba(255, 255, 255, 0.34);
+}
+
+@media (max-width: 1023px) {
+  html,
+  body,
+  .liquid-scroll,
+  * {
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+    -webkit-overflow-scrolling: touch;
+  }
+  html::-webkit-scrollbar,
+  body::-webkit-scrollbar,
+  .liquid-scroll::-webkit-scrollbar,
+  *::-webkit-scrollbar {
+    display: none;
+    width: 0;
+    height: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-aurora-1,
+  .animate-aurora-2,
+  .animate-apple-backdrop,
+  .animate-apple-sheet,
+  .animate-apple-fullscreen,
+  .animate-apple-tab,
+  .animate-apple-drawer,
+  .animate-apple-pop,
+  .animate-apple-toast {
+    animation: none !important;
+  }
+  .apple-collapse,
+  .apple-chevron,
+  .apple-spring-slide,
+  .apple-press,
+  .apple-lyric-line {
+    transition: none !important;
+  }
+  .apple-lyric-stage {
+    scroll-behavior: auto;
+  }
+}
