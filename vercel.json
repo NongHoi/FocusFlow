@@ -4,6 +4,17 @@
   "installCommand": "npm install --no-audit --no-fund",
   "buildCommand": "([ -f node_modules/.bin/vite ] || npm install --no-audit --no-fund) && npm run build",
   "outputDirectory": "dist",
+  "headers": [
+    {
+      "source": "/(.*)",
+      "headers": [
+        {
+          "key": "Cross-Origin-Opener-Policy",
+          "value": "same-origin-allow-popups"
+        }
+      ]
+    }
+  ],
   "rewrites": [
     {
       "source": "/(.*)",

@@ -3914,9 +3914,18 @@ export default function App() {
             setGoogleLoading(false);
           }
         },
-        error_callback: () => {
+        error_callback: (err) => {
           setGoogleLoading(false);
-          setAuthError('Cửa sổ đăng nhập Google đã đóng hoặc bị chặn popup.');
+          const origin = typeof window !== 'undefined' ? window.location.origin : '';
+          if (err?.type === 'popup_failed_to_open') {
+            setAuthError('Trình duyệt đã chặn cửa sổ popup Google. Hãy cho phép popup cho trang này rồi thử lại.');
+            return;
+          }
+          setAuthError(
+            origin
+              ? `Cửa sổ đăng nhập Google đã đóng (hoặc domain ${origin} chưa có trong Authorized JavaScript origins trên Google Cloud).`
+              : 'Cửa sổ đăng nhập Google đã đóng hoặc bị chặn popup.'
+          );
         },
       });
       client.requestAccessToken({ prompt: 'select_account' });
