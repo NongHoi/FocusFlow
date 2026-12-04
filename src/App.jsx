@@ -1,5 +1,5 @@
 import React, { useState, useMemo, useEffect, useLayoutEffect, useRef } from 'react';
-import { api, getAuthToken, setAuthToken, getTodayKey } from './api.js';
+import { api, buildApiUrl, getAuthToken, setAuthToken, getTodayKey } from './api.js';
 import {
   Sun,
   Moon,
@@ -1536,7 +1536,7 @@ export default function App() {
     const token = getAuthToken();
     if (!token || typeof EventSource === 'undefined') return undefined;
 
-    const es = new EventSource(`/api/stream?token=${encodeURIComponent(token)}`);
+    const es = new EventSource(buildApiUrl(`/stream?token=${encodeURIComponent(token)}`));
     const triggerRefresh = () => {
       if (sseRefreshTimerRef.current) clearTimeout(sseRefreshTimerRef.current);
       sseRefreshTimerRef.current = setTimeout(() => {

@@ -1,4 +1,12 @@
 const TOKEN_KEY = 'focusflow_jwt';
+const RAW_API_BASE = (import.meta.env.VITE_API_URL || '').trim().replace(/\/+$/, '');
+export const API_BASE_URL = RAW_API_BASE.replace(/\/api$/i, '');
+
+export function buildApiUrl(path) {
+  const normalizedPath = path.startsWith('/') ? path : `/${path}`;
+  return `${API_BASE_URL}/api${normalizedPath}`;
+}
+
 let memoryToken = '';
 
 export function getAuthToken() {
@@ -31,7 +39,7 @@ async function request(path, options = {}) {
     ...(options.headers || {}),
   };
 
-  const res = await fetch(`/api${path}`, {
+  const res = await fetch(buildApiUrl(path), {
     ...options,
     headers,
   });

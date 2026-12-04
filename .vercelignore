@@ -1,0 +1,8 @@
+server
+scripts/dev-all.mjs
+scripts/env-crypto.mjs
+.env
+.env.*
+!.env.example
+render.yaml
+

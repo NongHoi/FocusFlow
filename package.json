@@ -8,6 +8,7 @@
     "dev:web": "vite",
     "dev:all": "node scripts/dev-all.mjs",
     "server": "node server/index.js",
+    "start": "node server/index.js",
     "build": "vite build",
     "preview": "vite preview",
     "env:encrypt": "node scripts/env-crypto.mjs encrypt",

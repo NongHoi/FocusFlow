@@ -36,3 +36,24 @@ npm run dev
 ```
 
 *(Nếu cần chạy riêng từng phần: `npm run server` cho Backend và `npm run dev:web` cho Frontend Vite.)*
+
+## Tách Frontend (Vercel) & Backend (Render)
+
+Dự án đã được cấu hình sẵn để deploy tách biệt:
+- **Frontend (Vercel):** Dùng Vite (`vercel.json` ở thư mục gốc).
+  - Build Command: `npm run build`
+  - Output Directory: `dist`
+  - Environment Variable:
+    - `VITE_API_URL=https://<ten-service-render>.onrender.com` (không cần `/api` ở cuối)
+- **Backend (Render):** Nằm độc lập trong thư mục `server/` (`server/package.json` và `render.yaml`).
+  - Root Directory: `server`
+  - Build Command: `npm install`
+  - Start Command: `npm start`
+  - Health Check Path: `/api/health`
+  - Environment Variables:
+    - `MONGODB_URI`: Chuỗi kết nối MongoDB Atlas
+    - `JWT_SECRET`: Chuỗi bí mật JWT
+    - `CORS_ORIGIN`: Domain Vercel của bạn (ví dụ `https://focusflow.vercel.app`, hỗ trợ nhiều domain cách nhau bởi dấu `,` hoặc `https://*.vercel.app`)
+    - `GOOGLE_CLIENT_ID`: *(tùy chọn)* Nếu bật Google Login, nhớ thêm domain Vercel vào **Authorized JavaScript origins** trên Google Cloud Console.
+
+> **Lưu ý:** Tính năng điều khiển media hệ thống Windows (`server/utils/systemMedia.js`) chỉ hoạt động khi backend chạy trực tiếp trên máy Windows (`process.platform === 'win32'`); khi chạy trên Linux của Render, API sẽ trả về `{ supported: false }` an toàn.
