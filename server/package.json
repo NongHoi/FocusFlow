@@ -8,7 +8,8 @@
     "node": ">=20"
   },
   "scripts": {
-    "start": "node index.js"
+    "start": "node index.js",
+    "media-bridge": "node media-bridge.js"
   },
   "dependencies": {
     "bcryptjs": "^3.0.3",

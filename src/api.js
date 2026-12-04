@@ -1,10 +1,46 @@
 const TOKEN_KEY = 'focusflow_jwt';
-const RAW_API_BASE = (import.meta.env.VITE_API_URL || '').trim().replace(/\/+$/, '');
-export const API_BASE_URL = RAW_API_BASE.replace(/\/api$/i, '');
+const MEDIA_BRIDGE_URL_KEY = 'focusflow_media_bridge_url';
+export const DEFAULT_MEDIA_BRIDGE_URL = 'http://localhost:5005';
+const FALLBACK_MEDIA_BRIDGE_URLS = [DEFAULT_MEDIA_BRIDGE_URL, 'http://localhost:5000'];
 
-export function buildApiUrl(path) {
+export function normalizeBaseUrl(raw) {
+  return String(raw || '')
+    .trim()
+    .replace(/\/+$/, '')
+    .replace(/\/api$/i, '');
+}
+
+export const API_BASE_URL = normalizeBaseUrl(import.meta.env.VITE_API_URL || '');
+
+export function isUsingRemoteApi() {
+  return Boolean(API_BASE_URL);
+}
+
+export function getMediaBridgeUrl() {
+  try {
+    return normalizeBaseUrl(window.localStorage.getItem(MEDIA_BRIDGE_URL_KEY) || '');
+  } catch {
+    return '';
+  }
+}
+
+export function setMediaBridgeUrl(url) {
+  const clean = normalizeBaseUrl(url);
+  try {
+    if (clean) {
+      window.localStorage.setItem(MEDIA_BRIDGE_URL_KEY, clean);
+    } else {
+      window.localStorage.removeItem(MEDIA_BRIDGE_URL_KEY);
+    }
+  } catch {
+    // Ignore storage errors
+  }
+  return clean;
+}
+
+export function buildApiUrl(path, baseUrl = API_BASE_URL) {
   const normalizedPath = path.startsWith('/') ? path : `/${path}`;
-  return `${API_BASE_URL}/api${normalizedPath}`;
+  return `${normalizeBaseUrl(baseUrl)}/api${normalizedPath}`;
 }
 
 let memoryToken = '';
@@ -53,6 +89,57 @@ async function request(path, options = {}) {
   return data;
 }
 
+async function mediaRequest(path, options = {}, bridgeUrl = '') {
+  const cleanBridge = normalizeBaseUrl(bridgeUrl);
+  if (!cleanBridge) {
+    return request(path, options);
+  }
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), options.timeoutMs || 2500);
+  try {
+    const res = await fetch(buildApiUrl(path, cleanBridge), {
+      method: options.method || 'GET',
+      body: options.body,
+      headers: {
+        'Content-Type': 'application/json',
+        ...(options.headers || {}),
+      },
+      signal: controller.signal,
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      const err = new Error(data.error || `HTTP ${res.status}`);
+      err.status = res.status;
+      throw err;
+    }
+    return data;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export async function probeMediaBridge(preferredUrl = '') {
+  const candidates = [];
+  const seen = new Set();
+  for (const raw of [preferredUrl, getMediaBridgeUrl(), ...FALLBACK_MEDIA_BRIDGE_URLS]) {
+    const clean = normalizeBaseUrl(raw);
+    if (!clean || seen.has(clean)) continue;
+    seen.add(clean);
+    candidates.push(clean);
+  }
+  for (const candidate of candidates) {
+    try {
+      const snap = await mediaRequest('/media/now', { timeoutMs: 900 }, candidate);
+      if (snap && snap.supported) {
+        return { url: candidate, snap };
+      }
+    } catch {
+      // Ignore unreachable local bridge candidate
+    }
+  }
+  return null;
+}
+
 export function getTodayKey(date = new Date()) {
   const y = date.getFullYear();
   const m = String(date.getMonth() + 1).padStart(2, '0');
@@ -92,13 +179,13 @@ export const api = {
   updateNote: (id, patch) =>
     request(`/notes/${id}`, { method: 'PATCH', body: JSON.stringify(patch) }),
   deleteNote: (id) => request(`/notes/${id}`, { method: 'DELETE' }),
-  mediaNow: () => request('/media/now'),
-  mediaControl: (action) =>
-    request('/media/control', { method: 'POST', body: JSON.stringify({ action }) }),
-  mediaSeek: (positionSec) =>
-    request('/media/seek', { method: 'POST', body: JSON.stringify({ positionSec }) }),
-  mediaVolume: (payload) =>
-    request('/media/volume', { method: 'POST', body: JSON.stringify(payload) }),
+  mediaNow: (bridgeUrl = '') => mediaRequest('/media/now', {}, bridgeUrl),
+  mediaControl: (action, bridgeUrl = '') =>
+    mediaRequest('/media/control', { method: 'POST', body: JSON.stringify({ action }) }, bridgeUrl),
+  mediaSeek: (positionSec, bridgeUrl = '') =>
+    mediaRequest('/media/seek', { method: 'POST', body: JSON.stringify({ positionSec }) }, bridgeUrl),
+  mediaVolume: (payload, bridgeUrl = '') =>
+    mediaRequest('/media/volume', { method: 'POST', body: JSON.stringify(payload) }, bridgeUrl),
   mediaLyrics: ({ title, artist }) =>
     request(
       `/media/lyrics?title=${encodeURIComponent(title || '')}&artist=${encodeURIComponent(

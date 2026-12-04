@@ -1,5 +1,17 @@
 import React, { useState, useMemo, useEffect, useLayoutEffect, useRef } from 'react';
-import { api, buildApiUrl, getAuthToken, setAuthToken, getTodayKey } from './api.js';
+import {
+  api,
+  buildApiUrl,
+  DEFAULT_MEDIA_BRIDGE_URL,
+  getAuthToken,
+  getMediaBridgeUrl,
+  getTodayKey,
+  isUsingRemoteApi,
+  normalizeBaseUrl,
+  probeMediaBridge,
+  setAuthToken,
+  setMediaBridgeUrl,
+} from './api.js';
 import {
   Sun,
   Moon,
@@ -958,6 +970,15 @@ export default function App() {
   const [mediaSeekPos, setMediaSeekPos] = useState(null);
   const mediaSeekingRef = useRef(false);
   const [mediaControlBusy, setMediaControlBusy] = useState(false);
+  const [mediaBridgeUrl, setMediaBridgeUrlState] = useState(() => getMediaBridgeUrl());
+  const [mediaBridgeInput, setMediaBridgeInput] = useState(
+    () => getMediaBridgeUrl() || DEFAULT_MEDIA_BRIDGE_URL
+  );
+  const [mediaBridgeConnecting, setMediaBridgeConnecting] = useState(false);
+  const [mediaBridgeHelpOpen, setMediaBridgeHelpOpen] = useState(false);
+  const [mediaBridgeProbeNonce, setMediaBridgeProbeNonce] = useState(0);
+  const mediaBridgeUrlRef = useRef(mediaBridgeUrl);
+  mediaBridgeUrlRef.current = mediaBridgeUrl;
   const [lyricsOpen, setLyricsOpen] = useState(false);
   const [lyricsLoading, setLyricsLoading] = useState(false);
   const [lyricsState, setLyricsState] = useState({
@@ -1704,59 +1725,161 @@ export default function App() {
     return () => clearInterval(interval);
   }, [timerRunning, pomodoroMinutes, systemTodayKey]);
 
-  // Realtime Media thiết bị (Spotify / Trình duyệt / Windows SMTC)
+  const applyDeviceMediaSnap = (snap, { preserveArtworkOnEmpty = false } = {}) => {
+    if (!snap) return;
+    const receivedAt = Date.now();
+    const basePosMs =
+      typeof snap.posMs === 'number' ? snap.posMs : (Number(snap.pos) || 0) * 1000;
+    const totalEndMs =
+      typeof snap.endMs === 'number' ? snap.endMs : (Number(snap.end) || 0) * 1000;
+    setDeviceMedia((prev) => ({
+      ...prev,
+      ...snap,
+      posMs: mediaSeekingRef.current ? prev.posMs : basePosMs,
+      endMs: totalEndMs,
+      playbackRate: Number(snap.playbackRate) > 0 ? Number(snap.playbackRate) : 1,
+      volume:
+        mediaVolumeDraggingRef.current
+          ? prev.volume
+          : typeof snap.volume === 'number'
+            ? snap.volume
+            : prev.volume,
+      muted: typeof snap.muted === 'boolean' ? snap.muted : prev.muted,
+      syncAt: mediaSeekingRef.current ? prev.syncAt : receivedAt,
+      artworkDataUrl:
+        snap.artworkDataUrl || (preserveArtworkOnEmpty ? prev.artworkDataUrl : '') || '',
+    }));
+    setMediaClockMs(receivedAt);
+  };
+
+  const handleConnectMediaBridge = async (rawUrl = mediaBridgeInput) => {
+    if (mediaBridgeConnecting) return;
+    const targetUrl = normalizeBaseUrl(rawUrl || DEFAULT_MEDIA_BRIDGE_URL);
+    setMediaBridgeConnecting(true);
+    try {
+      const found = await probeMediaBridge(targetUrl);
+      if (found) {
+        setMediaBridgeUrl(found.url);
+        mediaBridgeUrlRef.current = found.url;
+        setMediaBridgeUrlState(found.url);
+        setMediaBridgeInput(found.url);
+        applyDeviceMediaSnap(found.snap);
+        setMediaBridgeHelpOpen(false);
+        setMediaBridgeProbeNonce((n) => n + 1);
+        showToast('Đã kết nối Local Media Bridge');
+        return;
+      }
+      if (targetUrl) {
+        setMediaBridgeUrl(targetUrl);
+        setMediaBridgeInput(targetUrl);
+      }
+      showToast('Chưa thấy Media Bridge. Hãy chạy: npm run media-bridge');
+    } finally {
+      setMediaBridgeConnecting(false);
+    }
+  };
+
+  // Realtime Media thiết bị (Spotify / Trình duyệt / Windows SMTC hoặc Local Media Bridge)
   useEffect(() => {
     const mediaActiveInUi =
       Boolean(sessionUser) && widgetsOpen && enabledWidgets.includes('media');
     if (!mediaActiveInUi) return undefined;
 
     let cancelled = false;
-    const applySnap = (snap) => {
-      const receivedAt = Date.now();
-      const basePosMs =
-        typeof snap.posMs === 'number' ? snap.posMs : (Number(snap.pos) || 0) * 1000;
-      const totalEndMs =
-        typeof snap.endMs === 'number' ? snap.endMs : (Number(snap.end) || 0) * 1000;
-      setDeviceMedia((prev) => ({
-        ...prev,
-        ...snap,
-        posMs: mediaSeekingRef.current ? prev.posMs : basePosMs,
-        endMs: totalEndMs,
-        playbackRate: Number(snap.playbackRate) > 0 ? Number(snap.playbackRate) : 1,
-        volume:
-          mediaVolumeDraggingRef.current
-            ? prev.volume
-            : typeof snap.volume === 'number'
-              ? snap.volume
-              : prev.volume,
-        muted: typeof snap.muted === 'boolean' ? snap.muted : prev.muted,
-        syncAt: mediaSeekingRef.current ? prev.syncAt : receivedAt,
-        artworkDataUrl: snap.artworkDataUrl || '',
-      }));
-      setMediaClockMs(receivedAt);
+    let poll = null;
+    let tick = null;
+    let consecutiveErrors = 0;
+    const remoteMode = isUsingRemoteApi();
+
+    const stopPolling = () => {
+      if (poll) {
+        clearInterval(poll);
+        poll = null;
+      }
+      if (tick) {
+        clearInterval(tick);
+        tick = null;
+      }
+    };
+
+    const startPolling = () => {
+      if (!poll) {
+        poll = setInterval(fetchMedia, 1500);
+      }
+      if (!tick) {
+        tick = setInterval(() => {
+          setMediaClockMs(Date.now());
+        }, 250);
+      }
     };
 
     const fetchMedia = async () => {
       try {
-        const snap = await api.mediaNow();
-        if (!cancelled && snap) applySnap(snap);
+        const activeBridge = remoteMode ? mediaBridgeUrlRef.current : '';
+        const snap = await api.mediaNow(activeBridge);
+        if (cancelled) return;
+        consecutiveErrors = 0;
+        if (snap) {
+          applyDeviceMediaSnap(snap);
+          if (remoteMode && !activeBridge && snap.supported === false) {
+            stopPolling();
+          }
+        }
       } catch {
-        // Ignore transient offline errors
+        if (cancelled) return;
+        consecutiveErrors += 1;
+        if (remoteMode && mediaBridgeUrlRef.current && consecutiveErrors >= 2) {
+          mediaBridgeUrlRef.current = '';
+          setMediaBridgeUrlState('');
+          setDeviceMedia((prev) => ({
+            ...prev,
+            supported: false,
+            active: false,
+          }));
+          stopPolling();
+        }
       }
     };
 
-    fetchMedia();
-    const poll = setInterval(fetchMedia, 1500);
-    const tick = setInterval(() => {
-      setMediaClockMs(Date.now());
-    }, 250);
+    (async () => {
+      if (remoteMode && !mediaBridgeUrlRef.current) {
+        const found = await probeMediaBridge(mediaBridgeInput);
+        if (cancelled) return;
+        if (found) {
+          setMediaBridgeUrl(found.url);
+          mediaBridgeUrlRef.current = found.url;
+          setMediaBridgeUrlState(found.url);
+          setMediaBridgeInput(found.url);
+          applyDeviceMediaSnap(found.snap);
+          startPolling();
+          return;
+        }
+        try {
+          const snap = await api.mediaNow('');
+          if (cancelled) return;
+          if (snap) applyDeviceMediaSnap(snap);
+          if (snap?.supported) {
+            startPolling();
+          }
+        } catch {
+          if (!cancelled) {
+            setDeviceMedia((prev) => ({ ...prev, supported: false, active: false }));
+          }
+        }
+        return;
+      }
+
+      await fetchMedia();
+      if (!cancelled && (!remoteMode || mediaBridgeUrlRef.current)) {
+        startPolling();
+      }
+    })();
 
     return () => {
       cancelled = true;
-      clearInterval(poll);
-      clearInterval(tick);
+      stopPolling();
     };
-  }, [sessionUser, widgetsOpen, enabledWidgets]);
+  }, [sessionUser, widgetsOpen, enabledWidgets, mediaBridgeProbeNonce]);
 
   const { mediaDisplayPosSec, mediaDisplayPosFloatSec, mediaDisplayEndSec, mediaDisplayPercent } =
     useMemo(() => {
@@ -1827,17 +1950,10 @@ export default function App() {
     }));
     setMediaClockMs(nowAt);
     try {
-      const snap = await api.mediaSeek(cleanSec);
+      const activeBridge = isUsingRemoteApi() ? mediaBridgeUrlRef.current : '';
+      const snap = await api.mediaSeek(cleanSec, activeBridge);
       if (snap) {
-        const syncedAt = Date.now();
-        setDeviceMedia((prev) => ({
-          ...prev,
-          ...snap,
-          posMs: typeof snap.posMs === 'number' ? snap.posMs : cleanSec * 1000,
-          endMs: typeof snap.endMs === 'number' ? snap.endMs : prev.endMs,
-          syncAt: syncedAt,
-          artworkDataUrl: snap.artworkDataUrl || prev.artworkDataUrl || '',
-        }));
+        applyDeviceMediaSnap(snap, { preserveArtworkOnEmpty: true });
       }
     } catch {
       // Keep optimistic position
@@ -1883,19 +1999,10 @@ export default function App() {
     if (mediaControlBusy) return;
     setMediaControlBusy(true);
     try {
-      const snap = await api.mediaControl(action);
+      const activeBridge = isUsingRemoteApi() ? mediaBridgeUrlRef.current : '';
+      const snap = await api.mediaControl(action, activeBridge);
       if (snap) {
-        const receivedAt = Date.now();
-        setDeviceMedia((prev) => ({
-          ...prev,
-          ...snap,
-          posMs: typeof snap.posMs === 'number' ? snap.posMs : (Number(snap.pos) || 0) * 1000,
-          endMs: typeof snap.endMs === 'number' ? snap.endMs : (Number(snap.end) || 0) * 1000,
-          playbackRate: Number(snap.playbackRate) > 0 ? Number(snap.playbackRate) : 1,
-          syncAt: receivedAt,
-          artworkDataUrl: snap.artworkDataUrl || '',
-        }));
-        setMediaClockMs(receivedAt);
+        applyDeviceMediaSnap(snap);
       }
     } catch {
       showToast('Không thể điều khiển media thiết bị');
@@ -2197,8 +2304,9 @@ export default function App() {
     setDeviceMedia((prev) => ({ ...prev, volume: pct, muted: pct === 0 }));
     if (volumeDebounceRef.current) clearTimeout(volumeDebounceRef.current);
     volumeDebounceRef.current = setTimeout(() => {
+      const activeBridge = isUsingRemoteApi() ? mediaBridgeUrlRef.current : '';
       api
-        .mediaVolume({ volume: pct, muted: pct === 0 })
+        .mediaVolume({ volume: pct, muted: pct === 0 }, activeBridge)
         .catch(() => { })
         .finally(() => {
           mediaVolumeDraggingRef.current = false;
@@ -2210,7 +2318,8 @@ export default function App() {
     const nextMuted = !deviceMedia.muted;
     setDeviceMedia((prev) => ({ ...prev, muted: nextMuted }));
     try {
-      const snap = await api.mediaVolume({ toggleMute: true });
+      const activeBridge = isUsingRemoteApi() ? mediaBridgeUrlRef.current : '';
+      const snap = await api.mediaVolume({ toggleMute: true }, activeBridge);
       if (snap && typeof snap.muted === 'boolean') {
         setDeviceMedia((prev) => ({
           ...prev,
@@ -2222,6 +2331,69 @@ export default function App() {
       // Keep optimistic mute
     }
   };
+
+  const renderMediaBridgeBox = ({ compact = true } = {}) => (
+    <div
+      className={`rounded-2xl bg-white/60 dark:bg-white/[0.07] border border-white/75 dark:border-white/15 flex flex-col gap-2 ${
+        compact ? 'p-2.5 text-left' : 'p-4 text-left w-full max-w-md'
+      }`}
+    >
+      <div className="flex items-start justify-between gap-2">
+        <div className="min-w-0">
+          <p className="text-[11px] font-bold text-slate-800 dark:text-slate-100">
+            Cần Local Media Bridge trên Windows
+          </p>
+          <p className="text-[10.5px] text-slate-500 dark:text-slate-400 leading-relaxed mt-0.5">
+            Chạy lệnh sau ở máy tính Windows rồi bấm kết nối để đọc Spotify / âm lượng máy:
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => setMediaBridgeHelpOpen((o) => !o)}
+          className="text-[10px] font-semibold text-indigo-600 dark:text-indigo-300 hover:underline shrink-0 cursor-pointer"
+        >
+          {mediaBridgeHelpOpen ? 'Ẩn URL' : 'Đổi URL'}
+        </button>
+      </div>
+
+      <div className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-slate-900/5 dark:bg-black/30 border border-black/5 dark:border-white/10">
+        <code className="font-mono-timer text-[10.5px] text-slate-800 dark:text-slate-200 flex-1 truncate">
+          npm run media-bridge
+        </code>
+        <button
+          type="button"
+          onClick={() => {
+            navigator.clipboard?.writeText('npm run media-bridge').catch(() => {});
+            showToast('Đã sao chép lệnh npm run media-bridge');
+          }}
+          className="px-2 py-0.5 rounded-lg bg-white/80 dark:bg-white/10 border border-white/70 dark:border-white/15 text-[10px] font-semibold text-slate-700 dark:text-slate-200 hover:bg-white cursor-pointer shrink-0"
+        >
+          Copy
+        </button>
+      </div>
+
+      {mediaBridgeHelpOpen && (
+        <input
+          type="url"
+          value={mediaBridgeInput}
+          onChange={(e) => setMediaBridgeInput(e.target.value)}
+          placeholder={DEFAULT_MEDIA_BRIDGE_URL}
+          aria-label="URL Local Media Bridge"
+          className="w-full h-8 px-2.5 rounded-xl bg-white/80 dark:bg-white/10 border border-white/75 dark:border-white/15 text-[11px] font-mono-timer text-slate-800 dark:text-slate-100 outline-none focus:border-indigo-500"
+        />
+      )}
+
+      <button
+        type="button"
+        disabled={mediaBridgeConnecting}
+        onClick={() => handleConnectMediaBridge(mediaBridgeInput)}
+        className="h-8 px-3 rounded-xl bg-[#0071E3] hover:bg-[#0077ED] disabled:opacity-60 text-white text-[11px] font-semibold flex items-center justify-center gap-1.5 cursor-pointer apple-press"
+      >
+        <RotateCcw className={`w-3 h-3 ${mediaBridgeConnecting ? 'animate-spin' : ''}`} />
+        <span>{mediaBridgeConnecting ? 'Đang kết nối...' : 'Kết nối Local Bridge'}</span>
+      </button>
+    </div>
+  );
 
   const updateWaterCount = (delta) => {
     setWaterByDate((prev) => {
@@ -6842,6 +7014,14 @@ export default function App() {
                                             {deviceMedia.app}
                                           </span>
                                         )}
+                                        {isUsingRemoteApi() && mediaBridgeUrl && (
+                                          <span
+                                            title={`Đang kết nối Local Media Bridge: ${mediaBridgeUrl}`}
+                                            className="px-1.5 py-0.5 rounded-full bg-sky-500/15 border border-sky-400/30 text-sky-700 dark:text-sky-300 text-[9px] font-bold shrink-0"
+                                          >
+                                            Bridge
+                                          </span>
+                                        )}
                                       </div>
 
                                       <div className="flex items-center gap-1 shrink-0">
@@ -7076,6 +7256,8 @@ export default function App() {
                                           </div>
                                         </div>
                                       </div>
+                                    ) : deviceMedia.supported === false ? (
+                                      <div className="relative z-10">{renderMediaBridgeBox({ compact: true })}</div>
                                     ) : (
                                       <div className="relative z-10 flex flex-col gap-2.5">
                                         <div className="flex items-center gap-2.5 py-0.5 min-w-0">
@@ -8613,6 +8795,14 @@ export default function App() {
                             {deviceMedia.app}
                           </span>
                         )}
+                        {isUsingRemoteApi() && mediaBridgeUrl && (
+                          <span
+                            title={`Đang kết nối Local Media Bridge: ${mediaBridgeUrl}`}
+                            className="px-2 py-0.5 rounded-full bg-sky-500/15 border border-sky-400/30 text-sky-700 dark:text-sky-300 text-[10.5px] font-bold"
+                          >
+                            Local Bridge
+                          </span>
+                        )}
                       </div>
 
                       <button
@@ -8792,6 +8982,13 @@ export default function App() {
                             activeLineRef: fullActiveLyricRef,
                           })}
                         </div>
+                      </div>
+                    ) : deviceMedia.supported === false ? (
+                      <div className="relative z-10 py-10 flex flex-col items-center justify-center text-center gap-4">
+                        <div className="w-16 h-16 rounded-3xl bg-white/60 dark:bg-white/10 border border-white/70 dark:border-white/15 flex items-center justify-center text-indigo-600 dark:text-indigo-300">
+                          <Music className="w-8 h-8" />
+                        </div>
+                        {renderMediaBridgeBox({ compact: false })}
                       </div>
                     ) : (
                       <div className="relative z-10 py-12 flex flex-col items-center justify-center text-center gap-3">

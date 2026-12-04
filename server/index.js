@@ -9,6 +9,7 @@ import workspaceRoutes from './routes/workspace.js';
 import mediaRoutes from './routes/media.js';
 import { verifyAuthToken } from './middleware/auth.js';
 import { addSseClient } from './utils/realtime.js';
+import { allowPrivateNetworkAccess } from './utils/privateNetworkCors.js';
 
 dotenv.config();
 dotenv.config({ path: path.resolve(import.meta.dirname, '..', '.env') });
@@ -43,6 +44,7 @@ const app = express();
 const PORT = Number(process.env.PORT) || 5000;
 const allowedOrigins = parseAllowedOrigins(process.env.CORS_ORIGIN || process.env.FRONTEND_URL);
 
+app.use(allowPrivateNetworkAccess);
 app.use(
   cors({
     origin(origin, callback) {

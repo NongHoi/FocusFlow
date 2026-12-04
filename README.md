@@ -56,4 +56,8 @@ Dự án đã được cấu hình sẵn để deploy tách biệt:
     - `CORS_ORIGIN`: Domain Vercel của bạn (ví dụ `https://focusflow.vercel.app`, hỗ trợ nhiều domain cách nhau bởi dấu `,` hoặc `https://*.vercel.app`)
     - `GOOGLE_CLIENT_ID`: *(tùy chọn)* Nếu bật Google Login, nhớ thêm domain Vercel vào **Authorized JavaScript origins** trên Google Cloud Console.
 
-> **Lưu ý:** Tính năng điều khiển media hệ thống Windows (`server/utils/systemMedia.js`) chỉ hoạt động khi backend chạy trực tiếp trên máy Windows (`process.platform === 'win32'`); khi chạy trên Linux của Render, API sẽ trả về `{ supported: false }` an toàn.
+> **Lưu ý về Media thiết bị trên Vercel + Render:** Tính năng điều khiển media hệ thống Windows ([server/utils/systemMedia.js](server/utils/systemMedia.js)) chạy bằng Windows Runtime trên máy tính của bạn (nên backend Linux trên Render sẽ trả về `{ supported: false }`). Để dùng widget **Media thiết bị** ngay trên bản web Vercel, bạn chỉ cần chạy cầu nối cục bộ trên máy Windows:
+> ```bash
+> npm run media-bridge
+> ```
+> Bridge chạy nhẹ ở `http://localhost:5005` (không cần MongoDB hay `.env`), và giao diện web trên Vercel sẽ tự động kết nối (hoặc bấm **Kết nối Local Bridge** ngay trong widget Media).
