@@ -8139,7 +8139,7 @@ export default function App() {
                         <div
                           className="h-full rounded-full bg-indigo-600 dark:bg-indigo-400"
                           style={{
-                            width: `${Math.max(0, Math.min(100, ((glassBlur - 6) / 42) * 100))}%`,
+                            width: `${Math.max(0, Math.min(100, (glassBlur / 48) * 100))}%`,
                           }}
                         />
                       </div>
@@ -8147,15 +8147,15 @@ export default function App() {
                         aria-hidden="true"
                         className="pointer-events-none absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-4 h-4 rounded-full bg-white border-2 border-indigo-600 dark:border-indigo-400 shadow-md"
                         style={{
-                          left: `${Math.max(0, Math.min(100, ((glassBlur - 6) / 42) * 100))}%`,
+                          left: `${Math.max(0, Math.min(100, (glassBlur / 48) * 100))}%`,
                         }}
                       />
                       <input
                         type="range"
-                        min={6}
+                        min={0}
                         max={48}
                         step={1}
-                        value={Math.max(6, Math.min(48, glassBlur))}
+                        value={Math.max(0, Math.min(48, glassBlur))}
                         aria-label="Độ nhòe kính"
                         onPointerDown={beginPrefDrag}
                         onTouchStart={beginPrefDrag}

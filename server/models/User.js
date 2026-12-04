@@ -4,7 +4,7 @@ const preferencesSchema = new mongoose.Schema(
   {
     darkMode: { type: Boolean, default: false },
     glassOpacity: { type: Number, default: 45, min: 10, max: 85 },
-    glassBlur: { type: Number, default: 32, min: 6, max: 48 },
+    glassBlur: { type: Number, default: 32, min: 0, max: 48 },
     bgPresetId: { type: String, default: 'aqua-lavender' },
     customBgUrl: { type: String, default: '' },
   },
