@@ -70,6 +70,8 @@ export const api = {
     request(`/goals/${id}`, { method: 'PATCH', body: JSON.stringify(patch) }),
   deleteGoal: (id) => request(`/goals/${id}`, { method: 'DELETE' }),
   createTask: (task) => request('/tasks', { method: 'POST', body: JSON.stringify(task) }),
+  reorderTasks: (items) =>
+    request('/tasks/reorder', { method: 'PUT', body: JSON.stringify({ items }) }),
   updateTask: (id, patch) =>
     request(`/tasks/${id}`, { method: 'PATCH', body: JSON.stringify(patch) }),
   deleteTask: (id) => request(`/tasks/${id}`, { method: 'DELETE' }),

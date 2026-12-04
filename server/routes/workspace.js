@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import mongoose from 'mongoose';
 import { Goal } from '../models/Goal.js';
 import { Task } from '../models/Task.js';
 import { ScheduleBlock } from '../models/ScheduleBlock.js';
@@ -66,6 +67,7 @@ function serializeTask(t) {
     tag: t.tag,
     duration: t.duration,
     done: Boolean(t.done),
+    order: typeof t.order === 'number' ? t.order : null,
   };
 }
 
@@ -104,7 +106,7 @@ router.get('/workspace', async (req, res) => {
         ? { userId: req.userId, $or: [{ date }, { date: { $exists: false } }, { date: '' }] }
         : { userId: req.userId, date };
 
-    const [user, goals, tasks, blocks, allBlocks, notes] = await Promise.all([
+    const [user, goals, rawTasks, blocks, allBlocks, notes] = await Promise.all([
       User.findById(req.userId),
       Goal.find(goalFilter).sort({ order: 1, createdAt: 1 }),
       Task.find({ userId: req.userId }).sort({ createdAt: -1 }),
@@ -112,6 +114,14 @@ router.get('/workspace', async (req, res) => {
       ScheduleBlock.find({ userId: req.userId }).sort({ date: 1, hour: 1, createdAt: 1 }),
       Note.find({ userId: req.userId }).sort({ pinned: -1, updatedAt: -1 }),
     ]);
+
+    const tasks = [...rawTasks].sort((a, b) => {
+      const aHas = typeof a.order === 'number';
+      const bHas = typeof b.order === 'number';
+      if (aHas && bHas && a.order !== b.order) return a.order - b.order;
+      if (aHas !== bHas) return aHas ? -1 : 1;
+      return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
+    });
 
     return res.json({
       date,
@@ -200,6 +210,16 @@ router.post('/tasks', async (req, res) => {
     if (!title) {
       return res.status(400).json({ error: 'Vui lòng nhập tên công việc.' });
     }
+    const minOrderedTask = await Task.findOne({
+      userId: req.userId,
+      order: { $ne: null },
+    })
+      .sort({ order: 1 })
+      .select('order')
+      .lean();
+    const nextOrder =
+      typeof minOrderedTask?.order === 'number' ? minOrderedTask.order - 1 : 0;
+
     const task = await Task.create({
       userId: req.userId,
       date: normalizeDateKey(req.body.date),
@@ -209,9 +229,39 @@ router.post('/tasks', async (req, res) => {
       tag: req.body.tag || 'Mới',
       duration: req.body.duration || '30p',
       done: Boolean(req.body.done),
+      order: nextOrder,
     });
     broadcastToUser(req.userId, { type: 'sync', resource: 'tasks' });
     return res.status(201).json({ task: serializeTask(task) });
+  } catch (err) {
+    return res.status(400).json({ error: err.message });
+  }
+});
+
+router.put('/tasks/reorder', async (req, res) => {
+  try {
+    const items = Array.isArray(req.body?.items) ? req.body.items : [];
+    const ops = [];
+    for (const item of items) {
+      if (!item || !mongoose.isValidObjectId(item.id)) continue;
+      const numericOrder = Number(item.order);
+      if (!Number.isFinite(numericOrder)) continue;
+      const updateFields = { order: numericOrder };
+      if (item.date !== undefined && DATE_RE.test(String(item.date))) {
+        updateFields.date = String(item.date);
+      }
+      ops.push({
+        updateOne: {
+          filter: { _id: item.id, userId: req.userId },
+          update: { $set: updateFields },
+        },
+      });
+    }
+    if (ops.length > 0) {
+      await Task.bulkWrite(ops, { ordered: false });
+      broadcastToUser(req.userId, { type: 'sync', resource: 'tasks' });
+    }
+    return res.json({ ok: true, updated: ops.length });
   } catch (err) {
     return res.status(400).json({ error: err.message });
   }

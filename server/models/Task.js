@@ -10,6 +10,7 @@ const taskSchema = new mongoose.Schema(
     tag: { type: String, default: 'Mới' },
     duration: { type: String, default: '30p' },
     done: { type: Boolean, default: false },
+    order: { type: Number, default: null },
   },
   { timestamps: true }
 );
