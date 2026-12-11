@@ -9,6 +9,7 @@
     "dev:all": "node scripts/dev-all.mjs",
     "server": "node server/index.js",
     "media-bridge": "node server/media-bridge.js",
+    "media-bridge:install": "node scripts/setup-media-protocol.mjs",
     "mcp": "node server/mcp-stdio.js",
     "start": "node server/index.js",
     "build": "vite build",
