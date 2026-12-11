@@ -4385,7 +4385,7 @@ export default function App() {
             <div className="flex flex-col items-center text-center gap-2.5">
               <FocusFlowLogo
                 size={48}
-                className="drop-shadow-[0_12px_24px_rgba(37,99,235,0.28)]"
+                className="drop-shadow-[0_12px_24px_rgba(0,0,0,0.24)]"
               />
               <div>
                 <h1 className="text-[20px] font-bold tracking-[-0.025em] text-slate-900 dark:text-white leading-tight">
