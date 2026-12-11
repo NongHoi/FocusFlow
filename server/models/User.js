@@ -7,6 +7,9 @@ const preferencesSchema = new mongoose.Schema(
     glassBlur: { type: Number, default: 32, min: 0, max: 48 },
     bgPresetId: { type: String, default: 'aqua-lavender' },
     customBgUrl: { type: String, default: '' },
+    customBgType: { type: String, enum: ['image', 'video'], default: 'image' },
+    liveBgEffect: { type: String, default: 'none' },
+    useAvatarTheme: { type: Boolean, default: false },
   },
   { _id: false }
 );
@@ -22,6 +25,7 @@ const userSchema = new mongoose.Schema(
     bio: { type: String, default: '', trim: true, maxlength: 220 },
     avatarUrl: { type: String, default: '' },
     avatarBg: { type: String, default: 'from-[#0A84FF] to-[#0071E3]' },
+    mcpTokenVersion: { type: Number, default: 1 },
     preferences: { type: preferencesSchema, default: () => ({}) },
   },
   { timestamps: true }

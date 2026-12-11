@@ -159,6 +159,8 @@ export const api = {
     request('/auth/profile', { method: 'PATCH', body: JSON.stringify(payload) }),
   updatePreferences: (patch) =>
     request('/auth/preferences', { method: 'PATCH', body: JSON.stringify(patch) }),
+  createMcpToken: (payload = { rotate: true }) =>
+    request('/auth/mcp-token', { method: 'POST', body: JSON.stringify(payload) }),
   workspace: (date) => request(`/workspace${date ? `?date=${encodeURIComponent(date)}` : ''}`),
   createGoal: (goal) => request('/goals', { method: 'POST', body: JSON.stringify(goal) }),
   updateGoal: (id, patch) =>

@@ -61,3 +61,27 @@ Dự án đã được cấu hình sẵn để deploy tách biệt:
 > npm run media-bridge
 > ```
 > Bridge chạy nhẹ ở `http://localhost:5005` (không cần MongoDB hay `.env`), và giao diện web trên Vercel sẽ tự động kết nối (hoặc bấm **Kết nối Local Bridge** ngay trong widget Media).
+
+## Kết nối AI Agent qua MCP (Model Context Protocol)
+
+Backend FocusFlow tích hợp sẵn **MCP Server** giúp các AI Agent (Antigravity, Cursor, Claude Desktop, n8n...) tự động đọc và thao tác mục tiêu, công việc, lịch trình time-blocking và ghi chú của người dùng (đồng bộ realtime lên giao diện qua SSE):
+
+1. **Streamable HTTP MCP (khuyên dùng cho bản deploy Render):**
+   - Endpoint: `https://<ten-service-render>.onrender.com/mcp` (hoặc `http://localhost:5000/mcp` khi chạy local).
+   - Đăng nhập FocusFlow → mở **Hồ sơ cá nhân** → **Kết nối AI Agent (MCP)** → bấm **Tạo MCP Token** và copy JSON config:
+     ```json
+     {
+       "mcpServers": {
+         "focusflow": {
+           "url": "https://<ten-service-render>.onrender.com/mcp",
+           "headers": {
+             "Authorization": "Bearer <MCP_TOKEN>"
+           }
+         }
+       }
+     }
+     ```
+2. **Stdio MCP (chạy trực tiếp trên máy local):**
+   - Chạy `npm run mcp` với biến môi trường `MCP_TOKEN` (hoặc `MCP_USER_EMAIL` / `MCP_USER_ID`) và `MONGODB_URI`.
+
+**Các MCP tools hỗ trợ:** `get_workspace`, `list_goals`, `create_goal`, `update_goal`, `delete_goal`, `list_tasks`, `create_task`, `update_task`, `delete_task`, `list_schedule`, `create_schedule_block`, `update_schedule_block`, `delete_schedule_block`, `list_notes`, `create_note`, `update_note`, `delete_note`, cùng resource `focusflow://workspace/today` và prompt `plan_my_day`.

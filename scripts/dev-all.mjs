@@ -39,7 +39,13 @@ function launch(label, command, args, options = {}) {
   return proc;
 }
 
-launch('API', process.execPath, [path.join(ROOT_DIR, 'server', 'index.js')]);
+const nodeMajor = Number(String(process.versions.node || '0').split('.')[0]);
+const apiArgs =
+  nodeMajor >= 20
+    ? ['--watch', '--watch-preserve-output', path.join(ROOT_DIR, 'server', 'index.js')]
+    : [path.join(ROOT_DIR, 'server', 'index.js')];
+
+launch('API', process.execPath, apiArgs);
 
 const viteArgs = process.argv.slice(2);
 if (fs.existsSync(VITE_BIN)) {

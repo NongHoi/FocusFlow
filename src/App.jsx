@@ -1,6 +1,7 @@
 import React, { useState, useMemo, useEffect, useLayoutEffect, useRef } from 'react';
 import {
   api,
+  API_BASE_URL,
   buildApiUrl,
   DEFAULT_MEDIA_BRIDGE_URL,
   getAuthToken,
@@ -12,6 +13,25 @@ import {
   setAuthToken,
   setMediaBridgeUrl,
 } from './api.js';
+import {
+  AVATAR_BG_PRESETS,
+  BG_PRESETS,
+  LIVE_BG_EFFECTS,
+  isVideoUrl,
+} from './data/themes.js';
+import {
+  LOCAL_VIDEO_MARKER,
+  deleteLocalBgVideo,
+  loadLocalBgVideo,
+  saveLocalBgVideo,
+} from './utils/mediaStorage.js';
+import LiveBackgroundCanvas from './components/LiveBackgroundCanvas.jsx';
+import DateInput, { formatDateDDMMYYYY } from './components/DateInput.jsx';
+import TimeInput24 from './components/TimeInput24.jsx';
+import SearchModal from './components/SearchModal.jsx';
+import WeatherWidget from './components/WeatherWidget.jsx';
+import LoginFeatureNetwork from './components/LoginFeatureNetwork.jsx';
+import FocusFlowLogo from './components/FocusFlowLogo.jsx';
 import {
   Sun,
   Moon,
@@ -35,7 +55,6 @@ import {
   Clock,
   Sparkles,
   X,
-  Layers,
   ArrowRight,
   Filter,
   SlidersHorizontal,
@@ -81,33 +100,38 @@ function shiftDateKey(dateKey, deltaDays) {
   return getTodayKey(dt);
 }
 
+const VI_WEEKDAYS_SHORT = ['CN', 'Thứ 2', 'Thứ 3', 'Thứ 4', 'Thứ 5', 'Thứ 6', 'Thứ 7'];
+const VI_WEEKDAYS_LONG = [
+  'Chủ Nhật',
+  'Thứ Hai',
+  'Thứ Ba',
+  'Thứ Tư',
+  'Thứ Năm',
+  'Thứ Sáu',
+  'Thứ Bảy',
+];
+
 function formatShortDateVi(dateKey) {
-  const [y, m, d] = String(dateKey || getTodayKey())
-    .split('-')
-    .map(Number);
+  const cleanKey = String(dateKey || getTodayKey());
+  const [y, m, d] = cleanKey.split('-').map(Number);
   const dt = new Date(y, (m || 1) - 1, d || 1);
-  return new Intl.DateTimeFormat('vi-VN', {
-    weekday: 'short',
-    day: '2-digit',
-    month: '2-digit',
-    year: 'numeric',
-  }).format(dt);
+  return `${VI_WEEKDAYS_SHORT[dt.getDay()]}, ${formatDateDDMMYYYY(cleanKey)}`;
 }
 
 function formatTaskDateMilestone(dateKey, todayKey = getTodayKey()) {
   const cleanKey = dateKey || todayKey;
   const formatted = formatShortDateVi(cleanKey);
-  const shortDDMM = cleanKey.split('-').slice(1).reverse().join('/');
+  const ddmmyyyy = formatDateDDMMYYYY(cleanKey);
   if (cleanKey === todayKey) {
     return { title: `Hôm nay · ${formatted}`, short: 'Hôm nay' };
   }
   if (cleanKey === shiftDateKey(todayKey, 1)) {
-    return { title: `Ngày mai · ${formatted}`, short: `Ngày mai (${shortDDMM})` };
+    return { title: `Ngày mai · ${formatted}`, short: `Ngày mai (${ddmmyyyy})` };
   }
   if (cleanKey === shiftDateKey(todayKey, -1)) {
-    return { title: `Hôm qua · ${formatted}`, short: `Hôm qua (${shortDDMM})` };
+    return { title: `Hôm qua · ${formatted}`, short: `Hôm qua (${ddmmyyyy})` };
   }
-  return { title: formatted, short: shortDDMM };
+  return { title: formatted, short: ddmmyyyy };
 }
 
 function getSuggestedNowHHMM(nowDate = new Date()) {
@@ -138,7 +162,7 @@ function formatMonthTitleVi(monthKey) {
   const [y, m] = String(monthKey || getTodayKey().slice(0, 7))
     .split('-')
     .map(Number);
-  return `Tháng ${m || 1}, ${y || new Date().getFullYear()}`;
+  return `Tháng ${String(m || 1).padStart(2, '0')}/${y || new Date().getFullYear()}`;
 }
 
 function getMonthGridCells(monthKey) {
@@ -236,25 +260,9 @@ function parseLrcLyrics(lrcText) {
   return rows.sort((a, b) => a.timeSec - b.timeSec);
 }
 
-const DEFAULT_SAVED_ACCOUNTS = [
-  {
-    id: 'acc-nhoi',
-    name: 'Nhoi',
-    email: 'nhoi@focusflow.app',
-    password: '123456',
-    role: 'Tài khoản mẫu',
-    avatarBg: 'from-teal-500 to-indigo-600',
-  },
-];
+const DEFAULT_SAVED_ACCOUNTS = [];
 
-const DEFAULT_QUICK_LINKS = [
-  { id: 'ql-chatgpt', title: 'ChatGPT', url: 'https://chatgpt.com' },
-  { id: 'ql-github', title: 'GitHub', url: 'https://github.com' },
-  { id: 'ql-youtube', title: 'YouTube', url: 'https://www.youtube.com' },
-  { id: 'ql-gmail', title: 'Gmail', url: 'https://mail.google.com' },
-  { id: 'ql-drive', title: 'Google Drive', url: 'https://drive.google.com' },
-  { id: 'ql-spotify', title: 'Spotify', url: 'https://open.spotify.com' },
-];
+const DEFAULT_QUICK_LINKS = [];
 
 function normalizeQuickLinkUrl(raw) {
   const trimmed = String(raw || '').trim();
@@ -278,17 +286,6 @@ function getQuickLinkHostname(rawUrl) {
     return rawUrl;
   }
 }
-
-const AVATAR_BG_PRESETS = [
-  { id: 'apple-blue', label: 'Apple Blue', cls: 'from-[#0A84FF] to-[#0071E3]' },
-  { id: 'teal-indigo', label: 'Ngọc Chàm', cls: 'from-teal-500 to-indigo-600' },
-  { id: 'rose-amber', label: 'San hô', cls: 'from-rose-500 to-orange-500' },
-  { id: 'violet-fuchsia', label: 'Tím Lavender', cls: 'from-violet-600 to-fuchsia-500' },
-  { id: 'emerald-cyan', label: 'Bạc hà', cls: 'from-emerald-500 to-cyan-500' },
-  { id: 'amber-rose', label: 'Hoàng hôn', cls: 'from-amber-500 to-rose-500' },
-  { id: 'sky-blue', label: 'Thiên thanh', cls: 'from-sky-500 to-blue-700' },
-  { id: 'graphite', label: 'Graphite', cls: 'from-slate-600 to-slate-900' },
-];
 
 function renderUserAvatar(userObj, sizeClass = 'w-8 h-8', textClass = 'text-xs') {
   const initial = (userObj?.name || userObj?.email || 'B')[0].toUpperCase();
@@ -383,111 +380,6 @@ function writeJsonStorage(key, value) {
   }
 }
 
-const BG_PRESETS = [
-  {
-    id: 'aqua-lavender',
-    name: 'Ngọc & Oải hương',
-    swatch: 'linear-gradient(135deg, #5eead4 0%, #7dd3fc 50%, #c4b5fd 100%)',
-    lightBg: 'linear-gradient(135deg, #ccfbf1 0%, #e0f2fe 48%, #ede9fe 100%)',
-    darkBg: 'linear-gradient(135deg, #040816 0%, #0a1333 50%, #160d36 100%)',
-    blobsLight: [
-      'rgba(45,212,191,0.55)',
-      'rgba(167,139,250,0.50)',
-      'rgba(56,189,248,0.50)',
-      'rgba(240,171,252,0.45)',
-    ],
-    blobsDark: [
-      'rgba(34,211,238,0.34)',
-      'rgba(99,102,241,0.38)',
-      'rgba(59,130,246,0.34)',
-      'rgba(168,85,247,0.30)',
-    ],
-  },
-  {
-    id: 'sunset-coral',
-    name: 'Hoàng hôn San hô',
-    swatch: 'linear-gradient(135deg, #fda4af 0%, #fdba74 50%, #c084fc 100%)',
-    lightBg: 'linear-gradient(135deg, #ffe4e6 0%, #ffedd5 48%, #fae8ff 100%)',
-    darkBg: 'linear-gradient(135deg, #1b0714 0%, #2b1024 50%, #1e1035 100%)',
-    blobsLight: [
-      'rgba(251,113,133,0.52)',
-      'rgba(251,146,60,0.48)',
-      'rgba(217,70,239,0.40)',
-      'rgba(253,224,71,0.42)',
-    ],
-    blobsDark: [
-      'rgba(244,63,94,0.36)',
-      'rgba(249,115,22,0.30)',
-      'rgba(192,132,252,0.32)',
-      'rgba(251,191,36,0.22)',
-    ],
-  },
-  {
-    id: 'misty-emerald',
-    name: 'Rừng Sương Mai',
-    swatch: 'linear-gradient(135deg, #6ee7b7 0%, #2dd4bf 50%, #38bdf8 100%)',
-    lightBg: 'linear-gradient(135deg, #d1fae5 0%, #ccfbf1 50%, #e0f2fe 100%)',
-    darkBg: 'linear-gradient(135deg, #031512 0%, #052626 50%, #071b2e 100%)',
-    blobsLight: [
-      'rgba(16,185,129,0.48)',
-      'rgba(20,184,166,0.46)',
-      'rgba(56,189,248,0.44)',
-      'rgba(163,230,53,0.34)',
-    ],
-    blobsDark: [
-      'rgba(16,185,129,0.34)',
-      'rgba(45,212,191,0.30)',
-      'rgba(14,165,233,0.32)',
-      'rgba(52,211,153,0.24)',
-    ],
-  },
-  {
-    id: 'cosmic-aurora',
-    name: 'Cực Quang Tím',
-    swatch: 'linear-gradient(135deg, #818cf8 0%, #c084fc 50%, #38bdf8 100%)',
-    lightBg: 'linear-gradient(135deg, #e0e7ff 0%, #f3e8ff 50%, #dbeafe 100%)',
-    darkBg: 'linear-gradient(135deg, #09051f 0%, #170a3b 50%, #091d3e 100%)',
-    blobsLight: [
-      'rgba(129,140,248,0.52)',
-      'rgba(192,132,252,0.50)',
-      'rgba(56,189,248,0.45)',
-      'rgba(244,114,182,0.42)',
-    ],
-    blobsDark: [
-      'rgba(139,92,246,0.42)',
-      'rgba(232,121,249,0.30)',
-      'rgba(34,211,238,0.32)',
-      'rgba(99,102,241,0.38)',
-    ],
-  },
-  {
-    id: 'minimal-studio',
-    name: 'Tối Giản Bạc',
-    swatch: 'linear-gradient(135deg, #e2e8f0 0%, #cbd5e1 50%, #94a3b8 100%)',
-    lightBg: 'linear-gradient(135deg, #f1f5f9 0%, #e2e8f0 50%, #f8fafc 100%)',
-    darkBg: 'linear-gradient(135deg, #09090b 0%, #18181b 50%, #0f172a 100%)',
-    blobsLight: [
-      'rgba(148,163,184,0.38)',
-      'rgba(100,116,139,0.25)',
-      'rgba(203,213,225,0.55)',
-      'rgba(129,140,248,0.22)',
-    ],
-    blobsDark: [
-      'rgba(100,116,139,0.28)',
-      'rgba(71,85,105,0.24)',
-      'rgba(99,102,241,0.20)',
-      'rgba(56,189,248,0.18)',
-    ],
-  },
-  {
-    id: 'silk-waves',
-    name: 'Sóng Lụa 3D',
-    swatch: 'linear-gradient(135deg, #0ea5e9 0%, #6366f1 50%, #ec4899 100%)',
-    imageLight: `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1440 900'%3E%3Cdefs%3E%3ClinearGradient id='g1' x1='0%25' y1='0%25' x2='100%25' y2='100%25'%3E%3Cstop offset='0%25' stop-color='%23bae6fd'/%3E%3Cstop offset='50%25' stop-color='%23ddd6fe'/%3E%3Cstop offset='100%25' stop-color='%23fbcfe8'/%3E%3C/linearGradient%3E%3ClinearGradient id='g2' x1='0%25' y1='0%25' x2='100%25' y2='0%25'%3E%3Cstop offset='0%25' stop-color='%2338bdf8' stop-opacity='0.55'/%3E%3Cstop offset='50%25' stop-color='%23818cf8' stop-opacity='0.6'/%3E%3Cstop offset='100%25' stop-color='%23f472b6' stop-opacity='0.55'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='1440' height='900' fill='url(%23g1)'/%3E%3Cpath d='M0,320 C260,180 520,460 820,300 C1080,160 1260,340 1440,240 L1440,900 L0,900 Z' fill='url(%23g2)'/%3E%3Cpath d='M0,560 C320,400 620,700 980,520 C1180,420 1320,560 1440,480 L1440,900 L0,900 Z' fill='%232dd4bf' fill-opacity='0.35'/%3E%3Ccircle cx='280' cy='210' r='160' fill='%23ffffff' fill-opacity='0.45'/%3E%3Ccircle cx='1160' cy='220' r='200' fill='%23a78bfa' fill-opacity='0.38'/%3E%3C/svg%3E")`,
-    imageDark: `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1440 900'%3E%3Cdefs%3E%3ClinearGradient id='dg1' x1='0%25' y1='0%25' x2='100%25' y2='100%25'%3E%3Cstop offset='0%25' stop-color='%23040816'/%3E%3Cstop offset='50%25' stop-color='%231e1b4b'/%3E%3Cstop offset='100%25' stop-color='%233b0764'/%3E%3C/linearGradient%3E%3ClinearGradient id='dg2' x1='0%25' y1='0%25' x2='100%25' y2='0%25'%3E%3Cstop offset='0%25' stop-color='%230284c7' stop-opacity='0.45'/%3E%3Cstop offset='50%25' stop-color='%236366f1' stop-opacity='0.5'/%3E%3Cstop offset='100%25' stop-color='%23db2777' stop-opacity='0.45'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='1440' height='900' fill='url(%23dg1)'/%3E%3Cpath d='M0,320 C260,180 520,460 820,300 C1080,160 1260,340 1440,240 L1440,900 L0,900 Z' fill='url(%23dg2)'/%3E%3Cpath d='M0,560 C320,400 620,700 980,520 C1180,420 1320,560 1440,480 L1440,900 L0,900 Z' fill='%2306b6d4' fill-opacity='0.28'/%3E%3Ccircle cx='280' cy='210' r='160' fill='%2338bdf8' fill-opacity='0.22'/%3E%3Ccircle cx='1160' cy='220' r='200' fill='%23a855f7' fill-opacity='0.26'/%3E%3C/svg%3E")`,
-  },
-];
-
 const PROJECTS = [
   {
     id: 'personal',
@@ -535,116 +427,6 @@ const TOP3_GLOW = {
   Thấp: 'border-emerald-300/75 dark:border-emerald-400/35 shadow-[inset_0_1px_1px_rgba(255,255,255,0.7),0_8px_28px_rgba(16,185,129,0.10)]',
 };
 
-const INITIAL_GOALS_BY_DATE = {};
-
-const INITIAL_TASKS = [
-  {
-    id: 't1',
-    title: 'Tối ưu hóa hiệu ứng khúc xạ viền Specular trên Safari & Chrome',
-    priority: 'Cao',
-    projectId: 'work',
-    tag: 'UI/UX',
-    duration: '45p',
-    done: false,
-  },
-  {
-    id: 't2',
-    title: 'Viết đặc tả API đồng bộ lịch Google Calendar theo thời gian thực',
-    priority: 'Cao',
-    projectId: 'work',
-    tag: 'Backend',
-    duration: '60p',
-    done: false,
-  },
-  {
-    id: 't3',
-    title: 'Luyện nghe Podcast tiếng Anh chủ đề Spatial Computing',
-    priority: 'Trung bình',
-    projectId: 'learning',
-    tag: 'English',
-    duration: '30p',
-    done: false,
-  },
-  {
-    id: 't4',
-    title: 'Đặt lịch khám sức khỏe định kỳ & bổ sung vitamin D3',
-    priority: 'Thấp',
-    projectId: 'personal',
-    tag: 'Sức khỏe',
-    duration: '15p',
-    done: false,
-  },
-  {
-    id: 't5',
-    title: 'Dọn dẹp hộp thư Gmail và phản hồi ghi chú từ đội thiết kế',
-    priority: 'Trung bình',
-    projectId: 'work',
-    tag: 'Admin',
-    duration: '25p',
-    done: true,
-  },
-  {
-    id: 't6',
-    title: 'Tổng hợp tài liệu hệ thống màu động macOS Sonoma / visionOS',
-    priority: 'Thấp',
-    projectId: 'learning',
-    tag: 'Research',
-    duration: '40p',
-    done: false,
-  },
-];
-
-const INITIAL_NOTES = [
-  {
-    id: 'n1',
-    title: 'Ngôn ngữ thiết kế Liquid Glass',
-    updatedAt: '10:38 hôm nay',
-    pinned: true,
-    tags: ['#liquid-glass', '#visionos', '#focusflow'],
-    linkedTaskIds: ['t1', 't6'],
-    content: `1. Chất liệu Kính Lỏng (Liquid Glass)
-• Sử dụng nền bán trong suốt kết hợp backdrop-blur-2xl và backdrop-saturate-150 để ánh sáng aurora phía sau xuyên qua tự nhiên.
-• Viền khúc xạ ánh sáng (Specular Rim) 1px màu trắng mờ kết hợp inset highlight 1px ở cạnh trên tạo chiều sâu vật lý.
-
-2. Tương tác lỏng (Fluid Micro-interactions)
-• Mọi thẻ đều nâng nhẹ (-translate-y-0.5) và tăng độ sáng bề mặt khi người dùng lướt chuột qua.
-• Các khối Time-block mang sắc thái kính màu (Tinted Glass) giúp nhận diện nhanh từng dự án mà không gây nặng nề.`,
-  },
-  {
-    id: 'n2',
-    title: 'Tóm tắt Designing Data-Intensive Apps',
-    updatedAt: 'Hôm qua',
-    tags: ['#hoctap', '#system-design'],
-    linkedTaskIds: ['t2'],
-    content: `Chương 4: Encoding and Evolution
-• Backward compatibility: code mới đọc được dữ liệu do code cũ ghi ra.
-• Forward compatibility: code cũ vẫn đọc được dữ liệu do code mới ghi ra (bỏ qua field lạ).
-• Protocol Buffers & Avro dùng tag/schema thay vì tên field để tối ưu hiệu năng truyền tải.`,
-  },
-  {
-    id: 'n3',
-    title: 'Checklist Sprint tuần 48',
-    updatedAt: '30/11/2026',
-    tags: ['#congviec', '#sprint'],
-    linkedTaskIds: ['t1', 't5'],
-    content: `• Hoàn thiện bản mẫu Liquid Glass cho cả Light Mode (Ngọc - Oải hương) và Dark Mode (Xanh đêm - Chàm).
-• Kiểm tra tính năng Đưa lên lịch và tìm kiếm nhanh Cmd + K.
-• Chuẩn bị buổi demo lúc 15:00 chiều thứ Năm.`,
-  },
-  {
-    id: 'n4',
-    title: 'Nhịp sống & Cân bằng năng lượng',
-    updatedAt: '28/11/2026',
-    tags: ['#canhan', '#wellness'],
-    linkedTaskIds: ['t4'],
-    content: `• Chạy bộ 5km công viên sáng thứ 7.
-• Thực hành quy tắc 20-20-20 để bảo vệ mắt khi làm việc sâu.
-• Uống đủ 2L nước mỗi ngày và giữ giấc ngủ trước 23:00.`,
-  },
-];
-
-const INITIAL_SCHEDULE_BY_DATE = {};
-
 const GLASS_PANEL =
   'liquid-panel border border-white/60 dark:border-white/15 shadow-[inset_0_1px_1px_rgba(255,255,255,0.65),0_12px_40px_rgba(15,23,42,0.08)] dark:shadow-[inset_0_1px_1px_rgba(255,255,255,0.14),0_16px_44px_rgba(0,0,0,0.45)]';
 
@@ -668,7 +450,6 @@ export default function App() {
   const initialExtras = initialUserId
     ? readJsonStorage(getExtrasStorageKey(initialUserId), null)
     : null;
-  const allowDemoStarter = initialUserId === 'guest' || initialUserId === 'acc-nhoi';
 
   const [darkMode, setDarkMode] = useState(() =>
     typeof initialExtras?.darkMode === 'boolean' ? initialExtras.darkMode : false
@@ -691,7 +472,21 @@ export default function App() {
   const [customBgUrl, setCustomBgUrl] = useState(() =>
     typeof initialExtras?.customBgUrl === 'string' ? initialExtras.customBgUrl : ''
   );
+  const [customBgType, setCustomBgType] = useState(() =>
+    initialExtras?.customBgType === 'video' || isVideoUrl(initialExtras?.customBgUrl)
+      ? 'video'
+      : 'image'
+  );
+  const [liveBgEffect, setLiveBgEffect] = useState(() =>
+    typeof initialExtras?.liveBgEffect === 'string' ? initialExtras.liveBgEffect : 'none'
+  );
+  const [useAvatarTheme, setUseAvatarTheme] = useState(() =>
+    Boolean(initialExtras?.useAvatarTheme)
+  );
   const [customUrlInput, setCustomUrlInput] = useState('');
+  const [customUrlMediaKind, setCustomUrlMediaKind] = useState('auto'); // 'auto' | 'image' | 'video'
+  const [localVideoObjectUrl, setLocalVideoObjectUrl] = useState('');
+  const localVideoObjectUrlRef = useRef('');
   const [appearanceOpen, setAppearanceOpen] = useState(false);
 
   const [now, setNow] = useState(() => new Date());
@@ -702,22 +497,21 @@ export default function App() {
   selectedDateRef.current = selectedDate;
 
   const [goalsByDate, setGoalsByDate] = useState(() =>
-    initialLocalWs?.goalsByDate ?? (initialIsLocalOnly && allowDemoStarter ? INITIAL_GOALS_BY_DATE : {})
+    initialLocalWs?.goalsByDate ?? {}
   );
   const [tasks, setTasks] = useState(() =>
-    initialLocalWs?.tasks ?? (initialIsLocalOnly && allowDemoStarter ? INITIAL_TASKS : [])
+    initialLocalWs?.tasks ?? []
   );
   const tasksRef = useRef(tasks);
   tasksRef.current = tasks;
   const [scheduleByDate, setScheduleByDate] = useState(() =>
-    initialLocalWs?.scheduleByDate ?? INITIAL_SCHEDULE_BY_DATE
+    initialLocalWs?.scheduleByDate ?? {}
   );
   const [notes, setNotes] = useState(() =>
-    initialLocalWs?.notes ?? (initialIsLocalOnly && allowDemoStarter ? INITIAL_NOTES : [])
+    initialLocalWs?.notes ?? []
   );
   const [activeNoteId, setActiveNoteId] = useState(() => {
-    const startNotes =
-      initialLocalWs?.notes ?? (initialIsLocalOnly && allowDemoStarter ? INITIAL_NOTES : []);
+    const startNotes = initialLocalWs?.notes ?? [];
     return startNotes[0]?.id || '';
   });
 
@@ -914,12 +708,6 @@ export default function App() {
   const [sseConnected, setSseConnected] = useState(false);
   const [toastMessage, setToastMessage] = useState('');
 
-  const [pomodoroMinutes, setPomodoroMinutes] = usePersistedState('focusflow_pomodoro_minutes', 25);
-  const [secondsLeft, setSecondsLeft] = useState(() => pomodoroMinutes * 60);
-  const [timerRunning, setTimerRunning] = useState(false);
-  const [pomodoroEditOpen, setPomodoroEditOpen] = useState(false);
-  const [pomodoroCustomInput, setPomodoroCustomInput] = useState('');
-
   // Multi-Widget Hub & Realtime Device Media states
   const [widgetsOpen, setWidgetsOpen] = usePersistedState('focusflow_widgets_open', true);
   const [enabledWidgets, setEnabledWidgets] = usePersistedState('focusflow_enabled_widgets', [
@@ -997,9 +785,6 @@ export default function App() {
   const lyricsPauseTimerRef = useRef(null);
   const [lyricsAutoFocusPaused, setLyricsAutoFocusPaused] = useState(false);
   const [waterByDate, setWaterByDate] = useState(() => initialExtras?.waterByDate ?? {});
-  const [pomodoroSessionsByDate, setPomodoroSessionsByDate] = useState(
-    () => initialExtras?.pomodoroSessionsByDate ?? {}
-  );
   const [quickScratch, setQuickScratch] = useState(() => initialExtras?.quickScratch ?? '');
   const volumeDebounceRef = useRef(null);
   const mediaVolumeDraggingRef = useRef(false);
@@ -1026,10 +811,14 @@ export default function App() {
     bio: '',
     avatarBg: 'from-[#0A84FF] to-[#0071E3]',
     avatarUrl: '',
+    useAvatarTheme: false,
     currentPassword: '',
     newPassword: '',
   });
   const [profilePasswordOpen, setProfilePasswordOpen] = useState(false);
+  const [profileMcpOpen, setProfileMcpOpen] = useState(false);
+  const [mcpTokenValue, setMcpTokenValue] = useState('');
+  const [mcpTokenLoading, setMcpTokenLoading] = useState(false);
   const [profileSaving, setProfileSaving] = useState(false);
   const [profileError, setProfileError] = useState('');
 
@@ -1053,8 +842,30 @@ export default function App() {
   const prefDraggingRef = useRef(false);
   const prefDirtyAtRef = useRef(0);
   const lastSelfPrefEventAtRef = useRef(0);
+  const backdropDownOnSelfRef = useRef(false);
+  const makeBackdropCloseHandlers = (onClose) => ({
+    onMouseDown: (e) => {
+      backdropDownOnSelfRef.current = e.target === e.currentTarget;
+    },
+    onClick: (e) => {
+      const startedOnBackdrop = backdropDownOnSelfRef.current;
+      backdropDownOnSelfRef.current = false;
+      if (startedOnBackdrop && e.target === e.currentTarget) {
+        onClose();
+      }
+    },
+  });
   const skipPrefSyncSigRef = useRef(
-    JSON.stringify({ darkMode, glassOpacity, glassBlur, bgPresetId, customBgUrl })
+    JSON.stringify({
+      darkMode,
+      glassOpacity,
+      glassBlur,
+      bgPresetId,
+      customBgUrl,
+      customBgType,
+      liveBgEffect,
+      useAvatarTheme,
+    })
   );
   const latestPrefsRef = useRef({
     darkMode,
@@ -1062,6 +873,9 @@ export default function App() {
     glassBlur,
     bgPresetId,
     customBgUrl,
+    customBgType,
+    liveBgEffect,
+    useAvatarTheme,
   });
   latestPrefsRef.current = {
     darkMode,
@@ -1069,6 +883,9 @@ export default function App() {
     glassBlur,
     bgPresetId,
     customBgUrl,
+    customBgType,
+    liveBgEffect,
+    useAvatarTheme,
   };
   const sseRefreshTimerRef = useRef(null);
   const isRemoteSyncReady = Boolean(
@@ -1169,7 +986,7 @@ export default function App() {
 
   const resetWorkspaceForAccount = (
     nextUser,
-    { isRemote = false, useStarterDemo = false } = {}
+    { isRemote = false } = {}
   ) => {
     Object.values(noteSyncTimersRef.current).forEach((t) => clearTimeout(t));
     noteSyncTimersRef.current = {};
@@ -1206,14 +1023,11 @@ export default function App() {
     const extras = nextId ? readJsonStorage(getExtrasStorageKey(nextId), null) : null;
     const localWs =
       nextId && !isRemote ? readJsonStorage(getLocalWorkspaceStorageKey(nextId), null) : null;
-    const starterAllowed = !isRemote && useStarterDemo;
 
-    const nextGoals =
-      localWs?.goalsByDate ?? (starterAllowed ? INITIAL_GOALS_BY_DATE : {});
-    const nextTasks = localWs?.tasks ?? (starterAllowed ? INITIAL_TASKS : []);
-    const nextSchedule =
-      localWs?.scheduleByDate ?? INITIAL_SCHEDULE_BY_DATE;
-    const nextNotes = localWs?.notes ?? (starterAllowed ? INITIAL_NOTES : []);
+    const nextGoals = localWs?.goalsByDate ?? {};
+    const nextTasks = localWs?.tasks ?? [];
+    const nextSchedule = localWs?.scheduleByDate ?? {};
+    const nextNotes = localWs?.notes ?? [];
 
     setGoalsByDate(nextGoals);
     setTasks(nextTasks);
@@ -1225,7 +1039,6 @@ export default function App() {
     setNoteSaveStatus('saved');
 
     setWaterByDate(extras?.waterByDate ?? {});
-    setPomodoroSessionsByDate(extras?.pomodoroSessionsByDate ?? {});
     setQuickScratch(extras?.quickScratch ?? '');
     setQuickLinks(extras?.quickLinks ?? DEFAULT_QUICK_LINKS);
 
@@ -1234,6 +1047,11 @@ export default function App() {
     const nextBlur = typeof extras?.glassBlur === 'number' ? extras.glassBlur : 32;
     const nextBgId = typeof extras?.bgPresetId === 'string' ? extras.bgPresetId : 'aqua-lavender';
     const nextCustomBg = typeof extras?.customBgUrl === 'string' ? extras.customBgUrl : '';
+    const nextCustomBgType =
+      extras?.customBgType === 'video' || isVideoUrl(nextCustomBg) ? 'video' : 'image';
+    const nextLiveEffect =
+      typeof extras?.liveBgEffect === 'string' ? extras.liveBgEffect : 'none';
+    const nextUseAvatarTheme = Boolean(extras?.useAvatarTheme);
 
     skipPrefSyncSigRef.current = JSON.stringify({
       darkMode: nextDark,
@@ -1241,12 +1059,18 @@ export default function App() {
       glassBlur: nextBlur,
       bgPresetId: nextBgId,
       customBgUrl: nextCustomBg,
+      customBgType: nextCustomBgType,
+      liveBgEffect: nextLiveEffect,
+      useAvatarTheme: nextUseAvatarTheme,
     });
     setDarkMode(nextDark);
     setGlassOpacity(nextOpacity);
     setGlassBlur(nextBlur);
     setBgPresetId(nextBgId);
     setCustomBgUrl(nextCustomBg);
+    setCustomBgType(nextCustomBgType);
+    setLiveBgEffect(nextLiveEffect);
+    setUseAvatarTheme(nextUseAvatarTheme);
 
     setSelectedProject('all');
     setEditingTask(null);
@@ -1268,7 +1092,6 @@ export default function App() {
     if (!uid || activeWorkspaceOwnerRef.current !== uid) return;
     const payload = {
       waterByDate,
-      pomodoroSessionsByDate,
       quickScratch,
       quickLinks,
       darkMode,
@@ -1276,6 +1099,9 @@ export default function App() {
       glassBlur,
       bgPresetId,
       customBgUrl,
+      customBgType,
+      liveBgEffect,
+      useAvatarTheme,
     };
     const ok = writeJsonStorage(getExtrasStorageKey(uid), payload);
     if (!ok && customBgUrl) {
@@ -1284,7 +1110,6 @@ export default function App() {
   }, [
     sessionUser?.id,
     waterByDate,
-    pomodoroSessionsByDate,
     quickScratch,
     quickLinks,
     darkMode,
@@ -1292,6 +1117,9 @@ export default function App() {
     glassBlur,
     bgPresetId,
     customBgUrl,
+    customBgType,
+    liveBgEffect,
+    useAvatarTheme,
   ]);
 
   useEffect(() => {
@@ -1442,6 +1270,18 @@ export default function App() {
         typeof p.bgPresetId === 'string' ? p.bgPresetId : latestPrefsRef.current.bgPresetId;
       const nextCustomBg =
         typeof p.customBgUrl === 'string' ? p.customBgUrl : latestPrefsRef.current.customBgUrl;
+      const nextCustomBgType =
+        p.customBgType === 'video' || p.customBgType === 'image'
+          ? p.customBgType
+          : latestPrefsRef.current.customBgType;
+      const nextLiveEffect =
+        typeof p.liveBgEffect === 'string'
+          ? p.liveBgEffect
+          : latestPrefsRef.current.liveBgEffect;
+      const nextUseAvatarTheme =
+        typeof p.useAvatarTheme === 'boolean'
+          ? p.useAvatarTheme
+          : latestPrefsRef.current.useAvatarTheme;
 
       skipPrefSyncSigRef.current = JSON.stringify({
         darkMode: nextDark,
@@ -1449,12 +1289,18 @@ export default function App() {
         glassBlur: nextBlur,
         bgPresetId: nextBgId,
         customBgUrl: nextCustomBg,
+        customBgType: nextCustomBgType,
+        liveBgEffect: nextLiveEffect,
+        useAvatarTheme: nextUseAvatarTheme,
       });
       setDarkMode(nextDark);
       setGlassOpacity(nextOpacity);
       setGlassBlur(nextBlur);
       setBgPresetId(nextBgId);
       setCustomBgUrl(nextCustomBg);
+      setCustomBgType(nextCustomBgType);
+      setLiveBgEffect(nextLiveEffect);
+      setUseAvatarTheme(nextUseAvatarTheme);
     }
   };
 
@@ -1684,7 +1530,59 @@ export default function App() {
     return () => {
       if (prefSyncTimerRef.current) clearTimeout(prefSyncTimerRef.current);
     };
-  }, [darkMode, glassOpacity, glassBlur, bgPresetId, customBgUrl, isRemoteSyncReady]);
+  }, [
+    darkMode,
+    glassOpacity,
+    glassBlur,
+    bgPresetId,
+    customBgUrl,
+    customBgType,
+    liveBgEffect,
+    useAvatarTheme,
+    isRemoteSyncReady,
+  ]);
+
+  // Nạp video nền từ IndexedDB khi chọn video cục bộ
+  useEffect(() => {
+    let cancelled = false;
+    const revokeCurrent = () => {
+      if (localVideoObjectUrlRef.current) {
+        URL.revokeObjectURL(localVideoObjectUrlRef.current);
+        localVideoObjectUrlRef.current = '';
+      }
+    };
+
+    if (bgPresetId === 'custom' && customBgUrl === LOCAL_VIDEO_MARKER) {
+      const uid = sessionUser?.id || 'guest';
+      loadLocalBgVideo(uid).then((blob) => {
+        if (cancelled) return;
+        revokeCurrent();
+        if (blob) {
+          const objUrl = URL.createObjectURL(blob);
+          localVideoObjectUrlRef.current = objUrl;
+          setLocalVideoObjectUrl(objUrl);
+        } else {
+          setLocalVideoObjectUrl('');
+        }
+      });
+    } else {
+      revokeCurrent();
+      setLocalVideoObjectUrl('');
+    }
+
+    return () => {
+      cancelled = true;
+    };
+  }, [bgPresetId, customBgUrl, sessionUser?.id]);
+
+  useEffect(() => {
+    return () => {
+      if (localVideoObjectUrlRef.current) {
+        URL.revokeObjectURL(localVideoObjectUrlRef.current);
+        localVideoObjectUrlRef.current = '';
+      }
+    };
+  }, []);
 
   useEffect(() => {
     const onKeyDown = (e) => {
@@ -1705,25 +1603,6 @@ export default function App() {
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
-
-  useEffect(() => {
-    if (!timerRunning) return;
-    const interval = setInterval(() => {
-      setSecondsLeft((prev) => {
-        if (prev <= 1) {
-          setTimerRunning(false);
-          setPomodoroSessionsByDate((map) => ({
-            ...map,
-            [systemTodayKey]: (map[systemTodayKey] || 0) + 1,
-          }));
-          showToast(`Hoàn thành phiên tập trung ${pomodoroMinutes} phút!`);
-          return pomodoroMinutes * 60;
-        }
-        return prev - 1;
-      });
-    }, 1000);
-    return () => clearInterval(interval);
-  }, [timerRunning, pomodoroMinutes, systemTodayKey]);
 
   const applyDeviceMediaSnap = (snap, { preserveArtworkOnEmpty = false } = {}) => {
     if (!snap) return;
@@ -1766,14 +1645,14 @@ export default function App() {
         applyDeviceMediaSnap(found.snap);
         setMediaBridgeHelpOpen(false);
         setMediaBridgeProbeNonce((n) => n + 1);
-        showToast('Đã kết nối Local Media Bridge');
+        showToast('Đã kết nối nhạc từ máy Windows');
         return;
       }
       if (targetUrl) {
         setMediaBridgeUrl(targetUrl);
         setMediaBridgeInput(targetUrl);
       }
-      showToast('Chưa thấy Media Bridge. Hãy chạy: npm run media-bridge');
+      showToast('Chưa thấy kết nối từ máy Windows. Hãy chạy npm run media-bridge trước.');
     } finally {
       setMediaBridgeConnecting(false);
     }
@@ -2334,17 +2213,16 @@ export default function App() {
 
   const renderMediaBridgeBox = ({ compact = true } = {}) => (
     <div
-      className={`rounded-2xl bg-white/60 dark:bg-white/[0.07] border border-white/75 dark:border-white/15 flex flex-col gap-2 ${
-        compact ? 'p-2.5 text-left' : 'p-4 text-left w-full max-w-md'
-      }`}
+      className={`rounded-2xl bg-white/60 dark:bg-white/[0.07] border border-white/75 dark:border-white/15 flex flex-col gap-2 ${compact ? 'p-2.5 text-left' : 'p-4 text-left w-full max-w-md'
+        }`}
     >
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0">
           <p className="text-[11px] font-bold text-slate-800 dark:text-slate-100">
-            Cần Local Media Bridge trên Windows
+            Kết nối nhạc từ máy Windows
           </p>
           <p className="text-[10.5px] text-slate-500 dark:text-slate-400 leading-relaxed mt-0.5">
-            Chạy lệnh sau ở máy tính Windows rồi bấm kết nối để đọc Spotify / âm lượng máy:
+            Chạy lệnh bên dưới trên máy Windows rồi bấm Kết nối để xem nhạc và chỉnh âm lượng:
           </p>
         </div>
         <button
@@ -2363,7 +2241,7 @@ export default function App() {
         <button
           type="button"
           onClick={() => {
-            navigator.clipboard?.writeText('npm run media-bridge').catch(() => {});
+            navigator.clipboard?.writeText('npm run media-bridge').catch(() => { });
             showToast('Đã sao chép lệnh npm run media-bridge');
           }}
           className="px-2 py-0.5 rounded-lg bg-white/80 dark:bg-white/10 border border-white/70 dark:border-white/15 text-[10px] font-semibold text-slate-700 dark:text-slate-200 hover:bg-white cursor-pointer shrink-0"
@@ -2390,7 +2268,7 @@ export default function App() {
         className="h-8 px-3 rounded-xl bg-[#0071E3] hover:bg-[#0077ED] disabled:opacity-60 text-white text-[11px] font-semibold flex items-center justify-center gap-1.5 cursor-pointer apple-press"
       >
         <RotateCcw className={`w-3 h-3 ${mediaBridgeConnecting ? 'animate-spin' : ''}`} />
-        <span>{mediaBridgeConnecting ? 'Đang kết nối...' : 'Kết nối Local Bridge'}</span>
+        <span>{mediaBridgeConnecting ? 'Đang kết nối...' : 'Kết nối ngay'}</span>
       </button>
     </div>
   );
@@ -2468,33 +2346,12 @@ export default function App() {
     }
   };
 
-  const applyPomodoroDuration = (rawMinutes) => {
-    const parsed = Math.round(Number(rawMinutes));
-    if (!Number.isFinite(parsed) || parsed <= 0) {
-      showToast('Vui lòng nhập số phút hợp lệ (1 – 180 phút)');
-      return;
-    }
-    const cleanMins = Math.max(1, Math.min(180, parsed));
-    setTimerRunning(false);
-    setPomodoroMinutes(cleanMins);
-    setSecondsLeft(cleanMins * 60);
-    setPomodoroEditOpen(false);
-    setPomodoroCustomInput('');
-    showToast(`Đã đặt Pomodoro: ${cleanMins} phút`);
-  };
-
   const showToast = (msg) => {
     setToastMessage(msg);
     setTimeout(() => {
       setToastMessage((cur) => (cur === msg ? '' : cur));
     }, 2800);
   };
-
-  const formattedTime = useMemo(() => {
-    const mins = Math.floor(secondsLeft / 60);
-    const secs = secondsLeft % 60;
-    return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
-  }, [secondsLeft]);
 
   const nowTimeFull = useMemo(() => {
     const h = String(now.getHours()).padStart(2, '0');
@@ -2515,18 +2372,29 @@ export default function App() {
   }, [sessionUser, now]);
 
   const currentDateLabel = useMemo(() => {
-    return new Intl.DateTimeFormat('vi-VN', {
-      weekday: 'long',
-      day: '2-digit',
-      month: 'long',
-      year: 'numeric',
-    }).format(now);
+    return `${VI_WEEKDAYS_LONG[now.getDay()]}, ${formatDateDDMMYYYY(getTodayKey(now))}`;
   }, [now]);
 
-  const currentGoals = useMemo(
-    () => goalsByDate[selectedDate] || [],
-    [goalsByDate, selectedDate]
-  );
+  const currentGoals = useMemo(() => {
+    const standaloneGoals = goalsByDate[selectedDate] || [];
+    const focusTaskGoals = tasks
+      .filter((t) => Boolean(t.isFocusGoal) && (t.date || systemTodayKey) === selectedDate)
+      .map((t) => ({
+        id: `task-goal:${t.id}`,
+        sourceTaskId: t.id,
+        date: t.date || selectedDate,
+        label: t.tag ? `#${t.tag}` : 'Công việc trọng tâm',
+        title: t.title,
+        priority: t.priority || 'Trung bình',
+        projectId: t.projectId || 'work',
+        timeHint: t.scheduledHour
+          ? `Lịch ${t.scheduledHour}`
+          : `Ưu tiên ${t.priority || 'Trung bình'}`,
+        done: Boolean(t.done),
+        _task: t,
+      }));
+    return [...standaloneGoals, ...focusTaskGoals];
+  }, [goalsByDate, selectedDate, tasks, systemTodayKey]);
 
   const currentScheduleBlocks = useMemo(() => {
     const list = scheduleByDate[selectedDate] || [];
@@ -2687,28 +2555,32 @@ export default function App() {
     const q = searchQuery.trim().toLowerCase();
     if (!q) {
       return {
-        tasks: tasks.slice(0, 4),
-        notes: notes.slice(0, 3),
+        tasks: tasks.slice(0, 6),
+        notes: notes.slice(0, 5),
       };
     }
     return {
       tasks: tasks.filter(
         (t) =>
-          t.title.toLowerCase().includes(q) ||
-          t.tag.toLowerCase().includes(q) ||
-          projectMap[t.projectId]?.name.toLowerCase().includes(q)
+          String(t.title || '').toLowerCase().includes(q) ||
+          String(t.tag || '').toLowerCase().includes(q) ||
+          String(projectMap[t.projectId]?.name || '').toLowerCase().includes(q)
       ),
       notes: notes.filter(
         (n) =>
-          n.title.toLowerCase().includes(q) ||
-          n.content.toLowerCase().includes(q) ||
-          n.tags.some((tg) => tg.toLowerCase().includes(q))
+          String(n.title || '').toLowerCase().includes(q) ||
+          String(n.content || '').toLowerCase().includes(q) ||
+          (n.tags || []).some((tg) => String(tg || '').toLowerCase().includes(q))
       ),
     };
   }, [searchQuery, tasks, notes, projectMap]);
 
   const toggleGoal = (id) => {
     const current = currentGoals.find((g) => g.id === id);
+    if (current?.sourceTaskId) {
+      toggleTaskDone(current.sourceTaskId);
+      return;
+    }
     const nextDone = current ? !current.done : true;
     const goalDate = current?.date || selectedDate;
     setGoalsByDate((prev) => ({
@@ -2726,7 +2598,7 @@ export default function App() {
   };
 
   const openNewGoalModal = () => {
-    const nextIdx = currentGoals.length + 1;
+    const nextIdx = (goalsByDate[selectedDate] || []).length + 1;
     setEditingGoal({
       isNew: true,
       date: selectedDate,
@@ -2841,6 +2713,19 @@ export default function App() {
     }
   };
 
+  const unpinTaskFocusGoal = (taskId) => {
+    setTasks((prev) =>
+      prev.map((t) => (t.id === taskId ? { ...t, isFocusGoal: false } : t))
+    );
+    showToast('Đã gỡ khỏi mục tiêu trọng tâm');
+    if (isRemoteSyncReady) {
+      const realId = tempToRealTaskIdRef.current[taskId] || taskId;
+      if (!String(realId).startsWith('t-')) {
+        api.updateTask(realId, { isFocusGoal: false }).catch(() => { });
+      }
+    }
+  };
+
   const toggleTaskDone = (id) => {
     const current = tasks.find((t) => t.id === id);
     const nextDone = current ? !current.done : true;
@@ -2894,11 +2779,17 @@ export default function App() {
       tag: 'Công việc',
       duration: '30p',
       done: false,
+      isFocusGoal: false,
     });
   };
 
   const openEditTaskModal = (task) => {
-    setEditingTask({ ...task, date: task.date || systemTodayKey, isNew: false });
+    setEditingTask({
+      ...task,
+      date: task.date || systemTodayKey,
+      isFocusGoal: Boolean(task.isFocusGoal),
+      isNew: false,
+    });
   };
 
   const handleSaveTaskModal = async (e) => {
@@ -2923,6 +2814,7 @@ export default function App() {
         tag: cleanTag,
         duration: editingTask.duration || '30p',
         done: Boolean(editingTask.done),
+        isFocusGoal: Boolean(editingTask.isFocusGoal),
       };
       setTasks((prev) => [newTask, ...prev]);
       setEditingTask(null);
@@ -2949,6 +2841,7 @@ export default function App() {
       tag: cleanTag,
       duration: editingTask.duration || '30p',
       done: Boolean(editingTask.done),
+      isFocusGoal: Boolean(editingTask.isFocusGoal),
     };
     const targetId = editingTask.id;
     setTasks((prev) => prev.map((t) => (t.id === targetId ? { ...t, ...patch } : t)));
@@ -2957,7 +2850,19 @@ export default function App() {
     if (isRemoteSyncReady) {
       const realId = tempToRealTaskIdRef.current[targetId] || targetId;
       if (!String(realId).startsWith('t-')) {
-        api.updateTask(realId, patch).catch(() => { });
+        try {
+          const res = await api.updateTask(realId, patch);
+          if (res?.task) {
+            if (Boolean(patch.isFocusGoal) !== Boolean(res.task.isFocusGoal)) {
+              showToast('Máy chủ API cần khởi động lại để đồng bộ Mục tiêu trọng tâm');
+            }
+            setTasks((prev) =>
+              prev.map((t) => (t.id === targetId || t.id === realId ? res.task : t))
+            );
+          }
+        } catch (err) {
+          showToast(err?.message || 'Không thể đồng bộ công việc lên máy chủ');
+        }
       }
     }
   };
@@ -3734,16 +3639,43 @@ export default function App() {
     [bgPresetId]
   );
 
+  const effectiveAvatarBg = profileOpen
+    ? profileDraft.avatarBg
+    : sessionUser?.avatarBg || AVATAR_BG_PRESETS[0].cls;
+  const effectiveUseAvatarTheme = profileOpen
+    ? Boolean(profileDraft.useAvatarTheme)
+    : Boolean(useAvatarTheme);
+
+  const activeAvatarTheme = useMemo(
+    () =>
+      AVATAR_BG_PRESETS.find((p) => p.cls === effectiveAvatarBg) || AVATAR_BG_PRESETS[0],
+    [effectiveAvatarBg]
+  );
+
+  const activeCustomTheme = effectiveUseAvatarTheme ? activeAvatarTheme : null;
+
   const glassVars = useMemo(() => {
     const alpha = Math.max(0.08, Math.min(0.88, glassOpacity / 100));
     const cardAlpha = Math.min(0.92, alpha + 0.04);
     const hoverAlpha = Math.min(0.96, alpha + 0.16);
+    const themeVars = activeCustomTheme
+      ? {
+        '--ff-accent': activeCustomTheme.accent,
+        '--ff-accent-hover': activeCustomTheme.accentHover,
+        '--ff-accent-text': darkMode
+          ? activeCustomTheme.accentDarkText
+          : activeCustomTheme.accentText,
+        '--ff-accent-soft': activeCustomTheme.accentSoft,
+        '--ff-accent-border': activeCustomTheme.accentBorder,
+      }
+      : {};
     if (darkMode) {
       return {
         '--glass-bg': `rgba(15, 23, 42, ${alpha.toFixed(2)})`,
         '--glass-card-bg': `rgba(15, 23, 42, ${cardAlpha.toFixed(2)})`,
         '--glass-card-hover': `rgba(30, 41, 59, ${hoverAlpha.toFixed(2)})`,
         '--glass-blur': `${glassBlur}px`,
+        ...themeVars,
       };
     }
     return {
@@ -3751,16 +3683,61 @@ export default function App() {
       '--glass-card-bg': `rgba(255, 255, 255, ${cardAlpha.toFixed(2)})`,
       '--glass-card-hover': `rgba(255, 255, 255, ${hoverAlpha.toFixed(2)})`,
       '--glass-blur': `${glassBlur}px`,
+      ...themeVars,
     };
-  }, [glassOpacity, glassBlur, darkMode]);
+  }, [glassOpacity, glassBlur, darkMode, activeCustomTheme]);
 
-  const handleUploadBg = (e) => {
+  const handleUploadBg = async (e) => {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
+
+    const isVideoFile =
+      file.type.startsWith('video/') || /\.(mp4|webm|ogg|mov|m4v)$/i.test(file.name || '');
+
+    if (isVideoFile) {
+      if (file.size > 250 * 1024 * 1024) {
+        showToast('Video quá lớn (tối đa 250MB).');
+        return;
+      }
+      try {
+        const uid = sessionUser?.id || 'guest';
+        await saveLocalBgVideo(uid, file);
+        if (localVideoObjectUrlRef.current) {
+          URL.revokeObjectURL(localVideoObjectUrlRef.current);
+        }
+        const objUrl = URL.createObjectURL(file);
+        localVideoObjectUrlRef.current = objUrl;
+        setLocalVideoObjectUrl(objUrl);
+        setCustomBgType('video');
+        setCustomBgUrl(LOCAL_VIDEO_MARKER);
+        setBgPresetId('custom');
+        commitPreferencesToServer(
+          { bgPresetId: 'custom', customBgType: 'video', customBgUrl: LOCAL_VIDEO_MARKER },
+          { notifyOnError: false }
+        );
+        showToast('Đã đặt video làm hình nền!');
+      } catch {
+        showToast('Không thể lưu video trên trình duyệt này.');
+      }
+      return;
+    }
+
     const reader = new FileReader();
     reader.onload = () => {
       if (typeof reader.result !== 'string') return;
       const rawDataUrl = reader.result;
+      const applyImageBg = (url) => {
+        deleteLocalBgVideo(sessionUser?.id || 'guest').catch(() => { });
+        setCustomBgType('image');
+        setCustomBgUrl(url);
+        setBgPresetId('custom');
+        commitPreferencesToServer(
+          { bgPresetId: 'custom', customBgType: 'image', customBgUrl: url },
+          { notifyOnError: true }
+        );
+        showToast('Đã áp dụng ảnh nền tùy chỉnh!');
+      };
       const img = new window.Image();
       img.onload = () => {
         const encodeScaled = (maxW, maxH, quality) => {
@@ -3779,40 +3756,57 @@ export default function App() {
         if (finalUrl.length > 1500000) {
           finalUrl = encodeScaled(1440, 900, 0.72);
         }
-        setCustomBgUrl(finalUrl);
-        setBgPresetId('custom');
-        commitPreferencesToServer(
-          { bgPresetId: 'custom', customBgUrl: finalUrl },
-          { notifyOnError: true }
-        );
-        showToast('Đã áp dụng & lưu ảnh nền tùy chỉnh!');
+        applyImageBg(finalUrl);
       };
-      img.onerror = () => {
-        setCustomBgUrl(rawDataUrl);
-        setBgPresetId('custom');
-        commitPreferencesToServer(
-          { bgPresetId: 'custom', customBgUrl: rawDataUrl },
-          { notifyOnError: true }
-        );
-        showToast('Đã áp dụng ảnh nền tùy chỉnh!');
-      };
+      img.onerror = () => applyImageBg(rawDataUrl);
       img.src = rawDataUrl;
     };
     reader.readAsDataURL(file);
-    e.target.value = '';
   };
 
   const handleApplyCustomUrl = (e) => {
     e.preventDefault();
     const url = customUrlInput.trim();
     if (!url) return;
+    const nextType =
+      customUrlMediaKind === 'video'
+        ? 'video'
+        : customUrlMediaKind === 'image'
+          ? 'image'
+          : isVideoUrl(url)
+            ? 'video'
+            : 'image';
+    deleteLocalBgVideo(sessionUser?.id || 'guest').catch(() => { });
+    setCustomBgType(nextType);
     setCustomBgUrl(url);
     setBgPresetId('custom');
     commitPreferencesToServer(
-      { bgPresetId: 'custom', customBgUrl: url },
+      { bgPresetId: 'custom', customBgType: nextType, customBgUrl: url },
       { notifyOnError: true }
     );
-    showToast('Đã cập nhật & lưu ảnh nền từ liên kết!');
+    showToast(
+      nextType === 'video'
+        ? 'Đã áp dụng video nền từ liên kết!'
+        : 'Đã áp dụng ảnh nền từ liên kết!'
+    );
+  };
+
+  const handleClearCustomBg = () => {
+    deleteLocalBgVideo(sessionUser?.id || 'guest').catch(() => { });
+    if (localVideoObjectUrlRef.current) {
+      URL.revokeObjectURL(localVideoObjectUrlRef.current);
+      localVideoObjectUrlRef.current = '';
+    }
+    setLocalVideoObjectUrl('');
+    setCustomBgUrl('');
+    setCustomBgType('image');
+    const fallbackBg = bgPresetId === 'custom' ? 'aqua-lavender' : bgPresetId;
+    setBgPresetId(fallbackBg);
+    commitPreferencesToServer({
+      customBgUrl: '',
+      customBgType: 'image',
+      bgPresetId: fallbackBg,
+    });
   };
 
   const completeRemoteAuth = async (
@@ -3860,10 +3854,10 @@ export default function App() {
 
   const enterLocalAccount = (
     userObj,
-    { remember = false, allowStarterDemo = false, toastMsg = '' } = {}
+    { remember = false, toastMsg = '' } = {}
   ) => {
     setAuthToken('', false);
-    resetWorkspaceForAccount(userObj, { isRemote: false, useStarterDemo: allowStarterDemo });
+    resetWorkspaceForAccount(userObj, { isRemote: false });
     setPersistedUser(remember ? userObj : null);
     setSessionUser(userObj);
     setAuthError('');
@@ -3928,7 +3922,7 @@ export default function App() {
         };
 
       if (existing && existing.password && existing.password !== cleanPass) {
-        setAuthError('Mật khẩu chưa đúng (gợi ý tài khoản mẫu: 123456).');
+        setAuthError('Mật khẩu chưa đúng.');
         return;
       }
 
@@ -3942,7 +3936,6 @@ export default function App() {
       }
       enterLocalAccount(userObj, {
         remember: rememberAccount,
-        allowStarterDemo: userObj.id === 'acc-nhoi',
         toastMsg: `Chào mừng ${userObj.name} đến với FocusFlow!`,
       });
       return;
@@ -3966,7 +3959,6 @@ export default function App() {
     }
     enterLocalAccount(newAccount, {
       remember: rememberAccount,
-      allowStarterDemo: false,
       toastMsg: `Đã tạo & lưu tài khoản ${newAccount.name}!`,
     });
   };
@@ -4004,7 +3996,6 @@ export default function App() {
     const active = { ...acc, remembered: true };
     enterLocalAccount(active, {
       remember: true,
-      allowStarterDemo: active.id === 'acc-nhoi',
       toastMsg: `Đăng nhập nhanh: ${acc.name}`,
     });
   };
@@ -4026,7 +4017,6 @@ export default function App() {
     };
     enterLocalAccount(guest, {
       remember: false,
-      allowStarterDemo: true,
     });
   };
 
@@ -4115,12 +4105,31 @@ export default function App() {
       bio: sessionUser.bio || '',
       avatarBg: sessionUser.avatarBg || 'from-[#0A84FF] to-[#0071E3]',
       avatarUrl: sessionUser.avatarUrl || '',
+      useAvatarTheme: Boolean(useAvatarTheme),
       currentPassword: '',
       newPassword: '',
     });
     setProfilePasswordOpen(false);
+    setProfileMcpOpen(false);
+    setMcpTokenValue('');
     setProfileError('');
     setProfileOpen(true);
+  };
+
+  const handleGenerateMcpToken = async () => {
+    if (mcpTokenLoading) return;
+    setMcpTokenLoading(true);
+    try {
+      const res = await api.createMcpToken({ rotate: true });
+      if (res?.token) {
+        setMcpTokenValue(res.token);
+        showToast('Đã tạo MCP Token mới (token cũ đã được thu hồi)');
+      }
+    } catch (err) {
+      showToast(err.message || 'Không thể tạo MCP Token');
+    } finally {
+      setMcpTokenLoading(false);
+    }
   };
 
   const handleAvatarFileUpload = (e) => {
@@ -4202,6 +4211,9 @@ export default function App() {
           )
         );
         setProfileOpen(false);
+        const nextThemeFlag = Boolean(profileDraft.useAvatarTheme);
+        setUseAvatarTheme(nextThemeFlag);
+        commitPreferencesToServer({ useAvatarTheme: nextThemeFlag });
         showToast('Đã cập nhật hồ sơ cá nhân!');
       } catch (err) {
         setProfileError(err.message || 'Không thể lưu hồ sơ.');
@@ -4231,16 +4243,32 @@ export default function App() {
       )
     );
     setProfileOpen(false);
+    const nextThemeFlag = Boolean(profileDraft.useAvatarTheme);
+    setUseAvatarTheme(nextThemeFlag);
     showToast('Đã cập nhật hồ sơ cá nhân!');
   };
 
+  const isCustomBgActive = bgPresetId === 'custom' && Boolean(customBgUrl);
+  const resolvedVideoSrc =
+    customBgUrl === LOCAL_VIDEO_MARKER ? localVideoObjectUrl : customBgUrl;
+  const isVideoBgActive =
+    isCustomBgActive &&
+    (customBgType === 'video' || isVideoUrl(customBgUrl)) &&
+    Boolean(resolvedVideoSrc);
+  const isImageBgActive = isCustomBgActive && !isVideoBgActive && customBgType !== 'video';
+
   const rootBgStyle = useMemo(() => {
-    if (bgPresetId === 'custom' && customBgUrl) {
+    if (isImageBgActive) {
       return {
         backgroundImage: `url("${customBgUrl}")`,
         backgroundSize: 'cover',
         backgroundPosition: 'center',
         backgroundRepeat: 'no-repeat',
+      };
+    }
+    if (activeCustomTheme) {
+      return {
+        background: darkMode ? activeCustomTheme.darkBg : activeCustomTheme.lightBg,
       };
     }
     const presetImage = darkMode
@@ -4257,16 +4285,21 @@ export default function App() {
     return {
       background: darkMode ? activeBgPreset.darkBg : activeBgPreset.lightBg,
     };
-  }, [bgPresetId, customBgUrl, activeBgPreset, darkMode]);
+  }, [isImageBgActive, customBgUrl, activeBgPreset, darkMode, activeCustomTheme]);
 
-  const activeBlobs = darkMode
-    ? activeBgPreset.blobsDark
-    : activeBgPreset.blobsLight;
+  const activeBlobs = activeCustomTheme
+    ? darkMode
+      ? activeCustomTheme.blobsDark
+      : activeCustomTheme.blobsLight
+    : darkMode
+      ? activeBgPreset.blobsDark
+      : activeBgPreset.blobsLight;
 
   return (
     <div
       style={glassVars}
-      className={`relative min-h-screen lg:h-screen w-full lg:overflow-hidden p-2.5 sm:p-3 ${sessionUser ? 'pb-24 lg:pb-3' : 'pb-3'
+      data-custom-theme={activeCustomTheme ? 'true' : 'false'}
+      className={`theme-root relative min-h-screen lg:h-screen w-full lg:overflow-hidden p-2.5 sm:p-3 ${sessionUser ? 'pb-24 lg:pb-3' : 'pb-3'
         } flex flex-col lg:flex-row gap-3 lg:gap-0 text-slate-900 dark:text-slate-100 transition-colors duration-300`}
     >
       {/* FIXED VIEWPORT BACKGROUND (KHÔNG CUỘN THEO NỘI DUNG) */}
@@ -4275,8 +4308,21 @@ export default function App() {
         style={rootBgStyle}
         className="pointer-events-none fixed inset-0 z-0"
       />
+      {/* VIDEO WALLPAPER */}
+      {isVideoBgActive && (
+        <video
+          key={resolvedVideoSrc}
+          src={resolvedVideoSrc}
+          autoPlay
+          loop
+          muted
+          playsInline
+          aria-hidden="true"
+          className="pointer-events-none fixed inset-0 z-0 w-full h-full object-cover"
+        />
+      )}
       {/* AMBIENT MESH / AURORA BACKGROUND */}
-      {bgPresetId !== 'custom' && activeBlobs && (
+      {!isImageBgActive && !isVideoBgActive && activeBlobs && (
         <div className="pointer-events-none fixed inset-0 overflow-hidden z-0">
           <div
             className="animate-aurora-1 absolute -top-28 -left-20 w-[680px] h-[680px] rounded-full opacity-80 dark:opacity-65"
@@ -4304,14 +4350,18 @@ export default function App() {
           />
         </div>
       )}
-      {bgPresetId === 'custom' && customBgUrl && darkMode && (
+      {isCustomBgActive && (isVideoBgActive || isImageBgActive) && darkMode && (
         <div className="pointer-events-none fixed inset-0 z-0 bg-slate-950/35" />
       )}
+      <LiveBackgroundCanvas effect={liveBgEffect} darkMode={darkMode} />
 
       {/* MÀN HÌNH ĐĂNG NHẬP LIQUID GLASS (KHI CHƯA ĐĂNG NHẬP) */}
       {!sessionUser ? (
         <div className="relative z-10 w-full min-h-[calc(100vh-24px)] lg:h-full lg:overflow-y-auto liquid-scroll flex flex-col items-center justify-center p-2 sm:p-4 lg:p-6">
-          {/* Top Floating Controls */}
+          {/* Top Floating Brand & Controls */}
+          <div className="fixed top-4 left-4 z-30 hidden sm:flex items-center px-3 py-1.5 rounded-full liquid-panel border border-white/70 dark:border-white/20 shadow-[inset_0_1px_1px_rgba(255,255,255,0.7),0_6px_18px_rgba(15,23,42,0.08)]">
+            <FocusFlowLogo size={22} withWordmark wordmarkSizeClass="text-[13.5px]" />
+          </div>
           <div className="fixed top-4 right-4 z-30 flex items-center gap-2">
             <button
               onClick={() => setAppearanceOpen((o) => !o)}
@@ -4329,369 +4379,255 @@ export default function App() {
             </button>
           </div>
 
-          <div
-            className={`my-auto w-full max-w-[440px] lg:max-w-[900px] rounded-[32px] ${GLASS_PANEL} overflow-hidden flex flex-col lg:flex-row animate-apple-sheet shadow-[inset_0_1px_1px_rgba(255,255,255,0.75),0_28px_72px_rgba(15,23,42,0.16)] dark:shadow-[inset_0_1px_1px_rgba(255,255,255,0.16),0_32px_80px_rgba(0,0,0,0.55)]`}
-          >
-            {/* Left Showcase Panel (Desktop) */}
-            <div className="hidden lg:flex lg:w-[44%] relative overflow-hidden p-8 flex-col justify-between text-white bg-gradient-to-br from-[#0A84FF]/90 via-indigo-600/90 to-violet-600/85 dark:from-slate-900/90 dark:via-indigo-950/90 dark:to-slate-900/90 border-r border-white/25 dark:border-white/10">
-              <div className="pointer-events-none absolute -top-20 -left-16 w-64 h-64 rounded-full bg-cyan-300/30 blur-3xl" />
-              <div className="pointer-events-none absolute -bottom-24 -right-12 w-72 h-72 rounded-full bg-fuchsia-400/25 blur-3xl" />
-
-              <div className="relative z-10 flex flex-col gap-6">
-                <div className="flex items-center justify-between gap-2">
-                  <div className="inline-flex items-center gap-2.5">
-                    <div className="w-11 h-11 rounded-2xl bg-white/20 backdrop-blur-md border border-white/35 flex items-center justify-center shadow-[inset_0_1px_1px_rgba(255,255,255,0.6),0_10px_24px_rgba(0,0,0,0.15)]">
-                      <Layers className="w-5 h-5 text-white" strokeWidth={2} />
-                    </div>
-                    <div>
-                      <div className="text-base font-bold tracking-tight leading-none">
-                        FocusFlow
-                      </div>
-                      <div className="text-[11px] text-white/75 font-medium mt-1">
-                        Nhoi Daily Workspace
-                      </div>
-                    </div>
-                  </div>
-                  <span className="px-2.5 py-1 rounded-full bg-white/15 border border-white/25 text-[10.5px] font-semibold backdrop-blur-md">
-                    Realtime
-                  </span>
-                </div>
-
-                <div className="flex flex-col gap-2.5 pt-2">
-                  <h2 className="text-[26px] font-bold tracking-[-0.03em] leading-[1.18]">
-                    Tổ chức ngày làm việc nhẹ nhàng & tập trung.
-                  </h2>
-                  <p className="text-[13px] text-white/80 leading-relaxed">
-                    Không gian kính lỏng kết hợp công việc, lịch trình time-block, ghi chú và media đồng bộ tức thì.
-                  </p>
-                </div>
-
-                <div className="flex flex-col gap-2.5 pt-1">
-                  {[
-                    {
-                      icon: Target,
-                      title: 'Mục tiêu & Time-blocking',
-                      desc: 'Theo dõi việc ưu tiên và khung giờ trực quan',
-                    },
-                    {
-                      icon: FileText,
-                      title: 'Ghi chú liên kết công việc',
-                      desc: 'Gắn thẻ nhiệm vụ & đồng bộ đa thiết bị qua SSE',
-                    },
-                    {
-                      icon: Music,
-                      title: 'Pomodoro & Media Lyrics',
-                      desc: 'Giữ nhịp tập trung kèm điều khiển nhạc hệ thống',
-                    },
-                  ].map((feat) => {
-                    const FeatIcon = feat.icon;
-                    return (
-                      <div
-                        key={feat.title}
-                        className="flex items-start gap-3 p-3 rounded-2xl bg-white/12 dark:bg-white/[0.06] border border-white/20 dark:border-white/10 backdrop-blur-md"
-                      >
-                        <div className="w-8 h-8 rounded-xl bg-white/20 flex items-center justify-center shrink-0 mt-0.5">
-                          <FeatIcon className="w-4 h-4 text-white" />
-                        </div>
-                        <div className="min-w-0">
-                          <div className="text-[12.5px] font-semibold text-white leading-snug">
-                            {feat.title}
-                          </div>
-                          <div className="text-[11px] text-white/75 leading-snug mt-0.5">
-                            {feat.desc}
-                          </div>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-
-              <div className="relative z-10 pt-6 flex items-center justify-between gap-2 text-[11px] text-white/80 border-t border-white/20">
-                <div className="inline-flex items-center gap-1.5 font-medium">
-                  <span
-                    className={`w-2 h-2 rounded-full ${dbConnected ? 'bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.8)]' : 'bg-amber-300'
-                      }`}
-                  />
-                  <span>{dbConnected ? 'MongoDB Atlas: Sẵn sàng' : 'Local Mode'}</span>
-                </div>
-                <span className="font-mono-timer text-white/90">{nowTimeHHMM}</span>
+          <LoginFeatureNetwork darkMode={darkMode}>
+            <div className="w-full rounded-[28px] liquid-panel border border-white/75 dark:border-white/15 bg-white/65 dark:bg-slate-900/70 backdrop-blur-2xl p-6 sm:p-7 flex flex-col gap-5 animate-apple-sheet shadow-[inset_0_1px_1px_rgba(255,255,255,0.85),0_24px_64px_rgba(15,23,42,0.14)] dark:shadow-[inset_0_1px_1px_rgba(255,255,255,0.14),0_28px_72px_rgba(0,0,0,0.55)]">
+            {/* Compact Brand Header */}
+            <div className="flex flex-col items-center text-center gap-2.5">
+              <FocusFlowLogo
+                size={48}
+                className="drop-shadow-[0_12px_24px_rgba(37,99,235,0.28)]"
+              />
+              <div>
+                <h1 className="text-[20px] font-bold tracking-[-0.025em] text-slate-900 dark:text-white leading-tight">
+                  {authMode === 'login' ? 'Đăng nhập FocusFlow' : 'Tạo tài khoản'}
+                </h1>
+                <p className="text-[12px] text-slate-500 dark:text-slate-400 mt-0.5">
+                  {authMode === 'login'
+                    ? 'Tiếp tục không gian làm việc của bạn'
+                    : 'Đồng bộ công việc và ghi chú mọi nơi'}
+                </p>
               </div>
             </div>
 
-            {/* Right Auth Form Panel */}
-            <div className="flex-1 p-6 sm:p-8 lg:p-9 flex flex-col justify-between gap-5 bg-white/35 dark:bg-slate-950/25">
-              <div className="flex flex-col gap-5">
-                {/* Mobile Brand Header */}
-                <div className="flex lg:hidden items-center justify-center gap-2.5 pt-1">
-                  <div className="w-11 h-11 rounded-2xl bg-gradient-to-b from-[#0A84FF] to-[#0071E3] text-white flex items-center justify-center shadow-[inset_0_1px_1px_rgba(255,255,255,0.55),0_10px_24px_rgba(0,113,227,0.3)]">
-                    <Layers className="w-5 h-5" strokeWidth={2} />
-                  </div>
-                  <div className="text-left">
-                    <div className="text-base font-bold tracking-tight text-slate-900 dark:text-white leading-none">
-                      FocusFlow
+            {/* Segmented Mode Switcher */}
+            <div className="grid grid-cols-2 p-1 rounded-xl bg-slate-900/[0.05] dark:bg-white/[0.07] border border-white/50 dark:border-white/10">
+              {[
+                { id: 'login', label: 'Đăng nhập' },
+                { id: 'register', label: 'Đăng ký' },
+              ].map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => {
+                    setAuthMode(tab.id);
+                    setAuthError('');
+                  }}
+                  className={`py-1.5 rounded-lg text-[12px] font-semibold transition-all cursor-pointer ${
+                    authMode === tab.id
+                      ? 'bg-white dark:bg-white/15 text-slate-900 dark:text-white shadow-xs'
+                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+
+            {/* Saved Accounts — Quick Switcher */}
+            {savedAccounts.length > 0 && authMode === 'login' && (
+              <div className="flex flex-col gap-1.5">
+                <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 px-0.5">
+                  Tài khoản đã lưu
+                </span>
+                <div className="flex flex-col gap-1.5 max-h-[124px] overflow-y-auto liquid-scroll pr-0.5">
+                  {savedAccounts.map((acc) => (
+                    <div
+                      key={acc.id}
+                      onClick={() => handleQuickLoginSaved(acc)}
+                      className="group flex items-center justify-between gap-2.5 px-3 py-2 rounded-xl bg-white/75 hover:bg-white dark:bg-white/[0.08] dark:hover:bg-white/[0.14] border border-white/80 dark:border-white/12 cursor-pointer transition-all apple-press"
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        {renderUserAvatar(acc, 'w-7 h-7', 'text-[11px]')}
+                        <div className="min-w-0 text-left">
+                          <div className="text-[12px] font-semibold text-slate-900 dark:text-white truncate">
+                            {acc.name}
+                          </div>
+                          <div className="text-[10.5px] text-slate-500 dark:text-slate-400 truncate">
+                            {acc.email}
+                          </div>
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-1 shrink-0">
+                        <button
+                          type="button"
+                          onClick={(e) => handleRemoveSavedAccount(e, acc.id)}
+                          title="Quên tài khoản này"
+                          className="opacity-70 lg:opacity-0 lg:group-hover:opacity-100 p-1 rounded-full hover:bg-black/5 dark:hover:bg-white/10 text-slate-400 hover:text-rose-500 transition-opacity cursor-pointer"
+                        >
+                          <X className="w-3 h-3" />
+                        </button>
+                        <ArrowRight className="w-3.5 h-3.5 text-slate-400 group-hover:text-[#0071E3] transition-colors" />
+                      </div>
                     </div>
-                    <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
-                      Nhoi Daily Workspace
-                    </div>
-                  </div>
+                  ))}
                 </div>
+              </div>
+            )}
 
-                {/* Segmented Auth Mode Switcher + Title */}
-                <div className="flex flex-col gap-3.5">
-                  <div className="grid grid-cols-2 p-1 rounded-2xl bg-black/[0.05] dark:bg-white/[0.08] border border-white/50 dark:border-white/10">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setAuthMode('login');
-                        setAuthError('');
-                      }}
-                      className={`py-2 rounded-xl text-[12.5px] font-semibold transition-all cursor-pointer ${authMode === 'login'
-                        ? 'bg-white dark:bg-white/15 text-slate-900 dark:text-white shadow-sm'
-                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-                        }`}
-                    >
-                      Đăng nhập
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setAuthMode('register');
-                        setAuthError('');
-                      }}
-                      className={`py-2 rounded-xl text-[12.5px] font-semibold transition-all cursor-pointer ${authMode === 'register'
-                        ? 'bg-white dark:bg-white/15 text-slate-900 dark:text-white shadow-sm'
-                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-                        }`}
-                    >
-                      Tạo tài khoản
-                    </button>
-                  </div>
+            {/* Google Sign-In */}
+            <div className="flex flex-col gap-2.5">
+              <button
+                type="button"
+                onClick={handleGoogleSignInClick}
+                disabled={googleLoading}
+                className="w-full h-10 rounded-xl bg-white/90 hover:bg-white dark:bg-white/10 dark:hover:bg-white/16 border border-black/[0.08] dark:border-white/15 text-slate-800 dark:text-white text-[13px] font-semibold flex items-center justify-center gap-2.5 apple-press cursor-pointer shadow-xs disabled:opacity-60 transition-all"
+              >
+                <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+                  <path
+                    fill="#4285F4"
+                    d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z"
+                  />
+                  <path
+                    fill="#34A853"
+                    d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24Z"
+                  />
+                  <path
+                    fill="#FBBC05"
+                    d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14Z"
+                  />
+                  <path
+                    fill="#EA4335"
+                    d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96Z"
+                  />
+                </svg>
+                <span>
+                  {googleLoading ? 'Đang mở Google...' : 'Tiếp tục với Google'}
+                </span>
+              </button>
 
-                  <div className="text-center lg:text-left">
-                    <h1 className="text-[22px] sm:text-[24px] font-bold tracking-[-0.025em] text-slate-900 dark:text-white leading-tight">
-                      {authMode === 'login' ? 'Chào mừng trở lại' : 'Bắt đầu với FocusFlow'}
-                    </h1>
-                    <p className="text-[12.5px] text-slate-600/90 dark:text-slate-300/80 mt-1">
-                      {authMode === 'login'
-                        ? 'Đăng nhập nhanh để tiếp tục công việc và lịch trình của bạn.'
-                        : 'Tạo tài khoản miễn phí để đồng bộ không gian làm việc.'}
+              <div
+                className="apple-collapse"
+                data-open={googleGuideOpen ? 'true' : 'false'}
+                aria-hidden={!googleGuideOpen}
+              >
+                <div className="apple-collapse-inner">
+                  <div className="rounded-xl bg-amber-500/10 dark:bg-amber-400/10 border border-amber-400/30 p-3 text-[11px] text-slate-700 dark:text-slate-200 flex flex-col gap-1 leading-relaxed">
+                    <div className="font-bold text-amber-800 dark:text-amber-200">
+                      Cấu hình Google Sign-In (.env)
+                    </div>
+                    <p>
+                      Thêm <code className="px-1 py-0.5 rounded bg-black/5 dark:bg-white/10 font-mono-timer text-[10px]">GOOGLE_CLIENT_ID=...</code> vào file <code className="font-mono-timer text-[10px]">.env</code> rồi khởi động lại máy chủ.
                     </p>
                   </div>
                 </div>
-
-                {/* Saved Accounts — Quick Switcher */}
-                {savedAccounts.length > 0 && authMode === 'login' && (
-                  <div className="flex flex-col gap-2">
-                    <span className="text-[10.5px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 px-0.5">
-                      Đăng nhập nhanh
-                    </span>
-                    <div className="flex flex-col gap-1.5 max-h-[144px] overflow-y-auto liquid-scroll pr-0.5">
-                      {savedAccounts.map((acc) => (
-                        <div
-                          key={acc.id}
-                          onClick={() => handleQuickLoginSaved(acc)}
-                          className="group flex items-center justify-between gap-3 px-3 py-2 rounded-2xl bg-white/70 hover:bg-white dark:bg-white/[0.08] dark:hover:bg-white/[0.14] border border-white/80 dark:border-white/15 shadow-[inset_0_1px_0_rgba(255,255,255,0.85),0_4px_12px_rgba(15,23,42,0.04)] cursor-pointer transition-all apple-press"
-                        >
-                          <div className="flex items-center gap-2.5 min-w-0">
-                            {renderUserAvatar(acc, 'w-8 h-8', 'text-xs')}
-                            <div className="min-w-0 text-left">
-                              <div className="text-[12.5px] font-semibold tracking-[-0.01em] text-slate-900 dark:text-white truncate">
-                                {acc.name}
-                              </div>
-                              <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                                {acc.email}
-                              </div>
-                            </div>
-                          </div>
-                          <div className="flex items-center gap-1 shrink-0">
-                            <button
-                              type="button"
-                              onClick={(e) => handleRemoveSavedAccount(e, acc.id)}
-                              title="Quên tài khoản này"
-                              className="opacity-70 lg:opacity-0 lg:group-hover:opacity-100 p-1 rounded-full hover:bg-black/5 dark:hover:bg-white/10 text-slate-400 hover:text-rose-500 transition-opacity cursor-pointer"
-                            >
-                              <X className="w-3.5 h-3.5" />
-                            </button>
-                            <div className="w-7 h-7 rounded-full bg-indigo-500/10 dark:bg-white/10 flex items-center justify-center text-indigo-600 dark:text-slate-200 group-hover:bg-[#0071E3] group-hover:text-white transition-colors">
-                              <ArrowRight className="w-3.5 h-3.5" />
-                            </div>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                )}
-
-                {/* Google Sign-In Primary Social Button */}
-                <div className="flex flex-col gap-2">
-                  <button
-                    type="button"
-                    onClick={handleGoogleSignInClick}
-                    disabled={googleLoading}
-                    className="w-full h-11 rounded-2xl bg-white/85 hover:bg-white dark:bg-white/10 dark:hover:bg-white/16 border border-black/[0.08] dark:border-white/20 text-slate-800 dark:text-white text-[13.5px] font-semibold flex items-center justify-center gap-2.5 apple-press cursor-pointer shadow-[inset_0_1px_0_rgba(255,255,255,0.9),0_4px_14px_rgba(15,23,42,0.05)] disabled:opacity-60 transition-all"
-                  >
-                    <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
-                      <path
-                        fill="#4285F4"
-                        d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z"
-                      />
-                      <path
-                        fill="#34A853"
-                        d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24Z"
-                      />
-                      <path
-                        fill="#FBBC05"
-                        d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14Z"
-                      />
-                      <path
-                        fill="#EA4335"
-                        d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96Z"
-                      />
-                    </svg>
-                    <span>
-                      {googleLoading ? 'Đang mở Google...' : 'Tiếp tục với Google'}
-                    </span>
-                  </button>
-
-                  <div
-                    className="apple-collapse"
-                    data-open={googleGuideOpen ? 'true' : 'false'}
-                    aria-hidden={!googleGuideOpen}
-                  >
-                    <div className="apple-collapse-inner">
-                      <div className="rounded-2xl bg-amber-500/10 dark:bg-amber-400/10 border border-amber-400/30 p-3 text-[11px] text-slate-700 dark:text-slate-200 flex flex-col gap-1.5 leading-relaxed">
-                        <div className="font-bold text-amber-800 dark:text-amber-200">
-                          Cấu hình Google Sign-In (.env)
-                        </div>
-                        <p>
-                          Thêm <code className="px-1 py-0.5 rounded bg-black/5 dark:bg-white/10 font-mono-timer text-[10px]">GOOGLE_CLIENT_ID=...</code> vào file <code className="font-mono-timer text-[10px]">.env</code> (Authorized JavaScript Origin: <code className="font-mono-timer text-[10px]">http://localhost:5173</code>) rồi khởi động lại backend.
-                        </p>
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className="flex items-center gap-2.5 text-[11px] text-slate-500 dark:text-slate-400 pt-1">
-                    <div className="flex-1 h-px bg-black/[0.08] dark:bg-white/10" />
-                    <span>hoặc bằng email</span>
-                    <div className="flex-1 h-px bg-black/[0.08] dark:bg-white/10" />
-                  </div>
-                </div>
-
-                {/* Email & Password Form */}
-                <form onSubmit={handleAuthSubmit} className="flex flex-col gap-3">
-                  {authMode === 'register' && (
-                    <div className="flex items-center gap-2.5 h-11 px-3.5 rounded-2xl bg-white/75 dark:bg-white/[0.08] border border-black/[0.08] dark:border-white/15 focus-within:border-[#0071E3] focus-within:ring-2 focus-within:ring-[#0071E3]/25 transition-all shadow-[inset_0_1px_0_rgba(255,255,255,0.85)]">
-                      <User className="w-4 h-4 text-slate-400 shrink-0" />
-                      <input
-                        type="text"
-                        value={authName}
-                        onChange={(e) => setAuthName(e.target.value)}
-                        placeholder="Họ và tên"
-                        className="flex-1 min-w-0 bg-transparent text-[13.5px] text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none"
-                      />
-                    </div>
-                  )}
-
-                  <div className="flex items-center gap-2.5 h-11 px-3.5 rounded-2xl bg-white/75 dark:bg-white/[0.08] border border-black/[0.08] dark:border-white/15 focus-within:border-[#0071E3] focus-within:ring-2 focus-within:ring-[#0071E3]/25 transition-all shadow-[inset_0_1px_0_rgba(255,255,255,0.85)]">
-                    <Mail className="w-4 h-4 text-slate-400 shrink-0" />
-                    <input
-                      type="email"
-                      value={authEmail}
-                      onChange={(e) => setAuthEmail(e.target.value)}
-                      placeholder="Email hoặc tài khoản FocusFlow"
-                      className="flex-1 min-w-0 bg-transparent text-[13.5px] text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none"
-                    />
-                  </div>
-
-                  <div className="flex items-center gap-2.5 h-11 px-3.5 rounded-2xl bg-white/75 dark:bg-white/[0.08] border border-black/[0.08] dark:border-white/15 focus-within:border-[#0071E3] focus-within:ring-2 focus-within:ring-[#0071E3]/25 transition-all shadow-[inset_0_1px_0_rgba(255,255,255,0.85)]">
-                    <Lock className="w-4 h-4 text-slate-400 shrink-0" />
-                    <input
-                      type={showPassword ? 'text' : 'password'}
-                      value={authPassword}
-                      onChange={(e) => setAuthPassword(e.target.value)}
-                      placeholder="Mật khẩu (mẫu: 123456)"
-                      className="flex-1 min-w-0 bg-transparent text-[13.5px] text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setShowPassword((s) => !s)}
-                      aria-label={showPassword ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'}
-                      className="p-1 text-slate-400 hover:text-slate-700 dark:hover:text-white transition-colors cursor-pointer"
-                    >
-                      {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                    </button>
-                  </div>
-
-                  {authError && (
-                    <div className="rounded-xl bg-rose-500/10 border border-rose-500/25 px-3 py-2 text-[12px] font-medium text-rose-600 dark:text-rose-300 text-center">
-                      {authError}
-                    </div>
-                  )}
-
-                  <div className="flex items-center justify-between gap-2 pt-0.5">
-                    <button
-                      type="button"
-                      onClick={() => setRememberAccount((r) => !r)}
-                      className="flex items-center gap-2 py-0.5 cursor-pointer select-none"
-                    >
-                      <span
-                        className={`w-4 h-4 rounded-[5px] border flex items-center justify-center transition-all ${rememberAccount
-                          ? 'bg-[#0071E3] border-[#0071E3] text-white shadow-xs'
-                          : 'bg-white/60 dark:bg-white/10 border-slate-300 dark:border-white/25'
-                          }`}
-                      >
-                        {rememberAccount && <Check className="w-3 h-3" strokeWidth={2.5} />}
-                      </span>
-                      <span className="text-[12.5px] font-medium text-slate-700 dark:text-slate-200">
-                        Lưu tài khoản trên thiết bị
-                      </span>
-                    </button>
-                  </div>
-
-                  <button
-                    type="submit"
-                    disabled={authLoading}
-                    className="w-full h-11 mt-1 rounded-2xl bg-gradient-to-r from-[#0A84FF] to-[#4F46E5] hover:brightness-105 disabled:opacity-60 text-white text-[14px] font-semibold tracking-[-0.01em] flex items-center justify-center gap-2 apple-press cursor-pointer shadow-[inset_0_1px_1px_rgba(255,255,255,0.45),0_10px_24px_rgba(37,99,235,0.3)] transition-all"
-                  >
-                    <span>
-                      {authLoading
-                        ? 'Đang kết nối...'
-                        : authMode === 'login'
-                          ? 'Đăng nhập ngay'
-                          : 'Tạo tài khoản'}
-                    </span>
-                    {!authLoading && <ArrowRight className="w-4 h-4" />}
-                  </button>
-                </form>
               </div>
 
-              {/* Footer Guest & Mobile DB Status */}
-              <div className="flex flex-col items-center gap-2 pt-2 border-t border-black/[0.06] dark:border-white/10 text-center">
-                <button
-                  type="button"
-                  onClick={handleGuestLogin}
-                  className="text-[12.5px] font-medium text-slate-600 hover:text-indigo-600 dark:text-slate-300 dark:hover:text-white transition-colors cursor-pointer"
-                >
-                  Trải nghiệm nhanh với chế độ Khách →
-                </button>
-                <div className="inline-flex lg:hidden items-center gap-1.5 text-[10.5px] text-slate-500 dark:text-slate-400">
-                  <span
-                    className={`w-1.5 h-1.5 rounded-full ${dbConnected ? 'bg-emerald-500' : 'bg-amber-400'
-                      }`}
-                  />
-                  <span>
-                    {dbConnected
-                      ? 'MongoDB Atlas: Đã kết nối'
-                      : 'Local Mode (chưa kết nối Atlas)'}
-                  </span>
-                </div>
+              <div className="flex items-center gap-2.5 text-[11px] text-slate-400 dark:text-slate-500">
+                <div className="flex-1 h-px bg-black/[0.07] dark:bg-white/10" />
+                <span>hoặc</span>
+                <div className="flex-1 h-px bg-black/[0.07] dark:bg-white/10" />
               </div>
             </div>
-          </div>
+
+            {/* Email & Password Form */}
+            <form onSubmit={handleAuthSubmit} className="flex flex-col gap-2.5">
+              {authMode === 'register' && (
+                <div className="flex items-center gap-2.5 h-10 px-3 rounded-xl bg-white/80 dark:bg-white/[0.07] border border-black/[0.08] dark:border-white/15 focus-within:border-[#0071E3] focus-within:ring-2 focus-within:ring-[#0071E3]/20 transition-all">
+                  <User className="w-4 h-4 text-slate-400 shrink-0" />
+                  <input
+                    type="text"
+                    value={authName}
+                    onChange={(e) => setAuthName(e.target.value)}
+                    placeholder="Họ và tên"
+                    className="flex-1 min-w-0 bg-transparent text-[13px] text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none"
+                  />
+                </div>
+              )}
+
+              <div className="flex items-center gap-2.5 h-10 px-3 rounded-xl bg-white/80 dark:bg-white/[0.07] border border-black/[0.08] dark:border-white/15 focus-within:border-[#0071E3] focus-within:ring-2 focus-within:ring-[#0071E3]/20 transition-all">
+                <Mail className="w-4 h-4 text-slate-400 shrink-0" />
+                <input
+                  type="email"
+                  value={authEmail}
+                  onChange={(e) => setAuthEmail(e.target.value)}
+                  placeholder="Email"
+                  className="flex-1 min-w-0 bg-transparent text-[13px] text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none"
+                />
+              </div>
+
+              <div className="flex items-center gap-2.5 h-10 px-3 rounded-xl bg-white/80 dark:bg-white/[0.07] border border-black/[0.08] dark:border-white/15 focus-within:border-[#0071E3] focus-within:ring-2 focus-within:ring-[#0071E3]/20 transition-all">
+                <Lock className="w-4 h-4 text-slate-400 shrink-0" />
+                <input
+                  type={showPassword ? 'text' : 'password'}
+                  value={authPassword}
+                  onChange={(e) => setAuthPassword(e.target.value)}
+                  placeholder="Mật khẩu"
+                  className="flex-1 min-w-0 bg-transparent text-[13px] text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword((s) => !s)}
+                  aria-label={showPassword ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'}
+                  className="p-1 text-slate-400 hover:text-slate-700 dark:hover:text-white transition-colors cursor-pointer"
+                >
+                  {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                </button>
+              </div>
+
+              {authError && (
+                <div className="rounded-xl bg-rose-500/10 border border-rose-500/25 px-3 py-2 text-[11.5px] font-medium text-rose-600 dark:text-rose-300 text-center">
+                  {authError}
+                </div>
+              )}
+
+              <button
+                type="button"
+                onClick={() => setRememberAccount((r) => !r)}
+                className="flex items-center gap-2 py-0.5 self-start cursor-pointer select-none"
+              >
+                <span
+                  className={`w-4 h-4 rounded-[5px] border flex items-center justify-center transition-all ${
+                    rememberAccount
+                      ? 'bg-[#0071E3] ff-accent-bg border-[#0071E3] ff-accent-border text-white shadow-xs'
+                      : 'bg-white/60 dark:bg-white/10 border-slate-300 dark:border-white/25'
+                  }`}
+                >
+                  {rememberAccount && <Check className="w-3 h-3" strokeWidth={2.5} />}
+                </span>
+                <span className="text-[12px] font-medium text-slate-600 dark:text-slate-300">
+                  Ghi nhớ đăng nhập
+                </span>
+              </button>
+
+              <button
+                type="submit"
+                disabled={authLoading}
+                className="w-full h-10 mt-0.5 rounded-xl bg-[#0071E3] hover:bg-[#0077ED] ff-accent-bg disabled:opacity-60 text-white text-[13.5px] font-semibold flex items-center justify-center gap-2 apple-press cursor-pointer shadow-[0_8px_20px_rgba(0,113,227,0.28)] transition-all"
+              >
+                <span>
+                  {authLoading
+                    ? 'Đang kết nối...'
+                    : authMode === 'login'
+                      ? 'Đăng nhập'
+                      : 'Tạo tài khoản'}
+                </span>
+                {!authLoading && <ArrowRight className="w-4 h-4" />}
+              </button>
+            </form>
+
+            {/* Footer */}
+            <div className="flex items-center justify-between gap-2 pt-3 border-t border-black/[0.06] dark:border-white/10 text-[11.5px]">
+              <button
+                type="button"
+                onClick={handleGuestLogin}
+                className="font-medium text-slate-600 hover:text-[#0071E3] dark:text-slate-300 dark:hover:text-white transition-colors cursor-pointer"
+              >
+                Dùng thử chế độ Khách →
+              </button>
+              <span className="inline-flex items-center gap-1.5 text-[10.5px] text-slate-500 dark:text-slate-400 shrink-0">
+                <span
+                  className={`w-1.5 h-1.5 rounded-full ${
+                    dbConnected ? 'bg-emerald-500' : 'bg-amber-400'
+                  }`}
+                />
+                {dbConnected ? 'Trực tuyến' : 'Ngoại tuyến'}
+              </span>
+            </div>
+            </div>
+          </LoginFeatureNetwork>
         </div>
       ) : (
-      <>
+        <>
 
           {/* MOBILE WEB HEADER (< lg) — APPLE FLOATING GLASS BAR */}
           <div className={`relative z-20 lg:hidden rounded-full ${GLASS_PANEL} px-2.5 py-2 flex items-center justify-between gap-2 min-w-0`}>
@@ -4781,7 +4717,18 @@ export default function App() {
                 }`}
             >
               <div className="flex flex-col gap-3 min-w-0">
-                {/* Tài khoản người dùng gọn gàng thay thế khối Logo */}
+                {/* Brand Header */}
+                {!sidebarCollapsed || mobileMenuOpen ? (
+                  <div className="flex items-center justify-between px-1.5 pt-0.5">
+                    <FocusFlowLogo size={24} withWordmark wordmarkSizeClass="text-[13.5px]" />
+                  </div>
+                ) : (
+                  <div className="flex justify-center pt-0.5">
+                    <FocusFlowLogo size={28} />
+                  </div>
+                )}
+
+                {/* Tài khoản người dùng */}
                 {!sidebarCollapsed || mobileMenuOpen ? (
                   <div className="rounded-2xl bg-white/55 dark:bg-white/10 border border-white/70 dark:border-white/15 px-2 py-2 flex flex-wrap items-center justify-between gap-1.5 min-w-0 shadow-[inset_0_1px_1px_rgba(255,255,255,0.65)]">
                     <button
@@ -4846,266 +4793,101 @@ export default function App() {
                     >
                       <PanelLeftOpen className="w-4 h-4" />
                     </button>
-                    <button
-                      type="button"
-                      onClick={handleLogout}
-                      title="Đăng xuất / Đổi tài khoản"
-                      aria-label="Đăng xuất / Đổi tài khoản"
-                      className="p-2 rounded-xl hover:bg-rose-500/15 text-slate-500 hover:text-rose-600 dark:text-slate-300 dark:hover:text-rose-400 transition-colors cursor-pointer"
-                    >
-                      <LogOut className="w-4 h-4" />
-                    </button>
                   </div>
                 )}
 
-                    {/* Main Menu with Apple Sliding Glass Pill */}
-                    <nav className="relative flex flex-col gap-1">
-                      {(!sidebarCollapsed || mobileMenuOpen) && (
-                        <div
-                          aria-hidden="true"
-                          className="pointer-events-none absolute inset-x-0 top-0 h-[38px] rounded-xl bg-white/75 dark:bg-white/15 shadow-sm border border-white/85 dark:border-white/25 apple-spring-slide"
-                          style={{ transform: `translateY(${activeTabIndex * 42}px)` }}
-                        />
-                      )}
-                      {navItems.map((item) => {
-                        const Icon = item.icon;
-                        const isActive = activeTab === item.id;
-                        return (
-                          <button
-                            key={item.id}
-                            onClick={() => {
-                              handleSwitchTab(item.id);
-                              setMobileMenuOpen(false);
-                            }}
-                            title={item.label}
-                            className={`relative z-10 h-[38px] flex items-center ${sidebarCollapsed && !mobileMenuOpen ? 'justify-center px-2' : 'px-3'
-                              } rounded-xl text-[13px] apple-press cursor-pointer ${isActive
-                                ? sidebarCollapsed && !mobileMenuOpen
-                                  ? 'bg-white/75 dark:bg-white/15 shadow-sm border border-white/80 dark:border-white/25 text-indigo-700 dark:text-white font-semibold'
-                                  : 'text-indigo-700 dark:text-white font-semibold'
-                                : 'text-slate-700 dark:text-slate-300 hover:bg-white/35 dark:hover:bg-white/10 font-medium'
-                              }`}
-                          >
-                            <Icon className="w-4 h-4 shrink-0" />
-                            {(!sidebarCollapsed || mobileMenuOpen) && (
-                              <span className="ml-2.5 truncate">{item.label}</span>
-                            )}
-                          </button>
-                        );
-                      })}
-                    </nav>
-
-                    {/* Projects List */}
-                    <div className="flex flex-col gap-1.5">
-                      {!sidebarCollapsed && (
-                        <div className="flex items-center justify-between px-3 text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                          <span>Dự án</span>
-                          {selectedProject !== 'all' && (
-                            <button
-                              onClick={() => setSelectedProject('all')}
-                              className="text-[10px] font-semibold normal-case text-indigo-600 dark:text-indigo-300 hover:underline cursor-pointer"
-                            >
-                              Tất cả
-                            </button>
-                          )}
-                        </div>
-                      )}
-                      <div className="flex flex-col gap-1">
-                        {PROJECTS.map((proj) => {
-                          const isSelected = selectedProject === proj.id;
-                          return (
-                            <button
-                              key={proj.id}
-                              onClick={() =>
-                                setSelectedProject((cur) => (cur === proj.id ? 'all' : proj.id))
-                              }
-                              title={`Lọc dự án: ${proj.name}`}
-                              className={`flex items-center ${sidebarCollapsed ? 'justify-center px-2' : 'justify-between px-3'
-                                } py-2 rounded-xl text-[13px] transition-all duration-200 cursor-pointer ${isSelected
-                                  ? 'bg-white/70 dark:bg-white/15 border border-white/75 dark:border-white/20 text-slate-900 dark:text-white font-semibold shadow-sm'
-                                  : 'text-slate-700 dark:text-slate-300 hover:bg-white/40 dark:hover:bg-white/10 border border-transparent font-medium'
-                                }`}
-                            >
-                              <div className="flex items-center gap-2.5 min-w-0">
-                                <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${proj.dotClass}`} />
-                                {!sidebarCollapsed && <span className="truncate">{proj.name}</span>}
-                              </div>
-                              {!sidebarCollapsed && (
-                                <span className="text-[11px] text-slate-500 dark:text-slate-400 font-medium">
-                                  {projectTaskCounts[proj.id]}
-                                </span>
-                              )}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  </div>
-
-          {/* Pomodoro Focus Timer Capsule Widget */}
-                <div className="flex flex-col gap-2.5 min-w-0 shrink-0">
-                  {!sidebarCollapsed || mobileMenuOpen ? (
-                    <div className="rounded-2xl bg-white/55 dark:bg-white/10 border border-white/70 dark:border-white/20 shadow-[inset_0_1px_1px_rgba(255,255,255,0.75),0_8px_24px_rgba(0,0,0,0.06)] p-3 flex flex-col gap-2 min-w-0 w-full overflow-hidden">
-                      <div className="flex items-center justify-between gap-1.5 min-w-0">
-                        <div className="flex items-center gap-1.5 min-w-0">
-                          <span
-                            className={`w-2 h-2 rounded-full shrink-0 shadow-[0_0_8px_rgba(244,63,94,0.85)] ${timerRunning ? 'bg-rose-500 animate-pulse' : 'bg-rose-400'
-                              }`}
-                          />
-                          <span className="text-[11px] font-semibold text-slate-700 dark:text-slate-200 truncate">
-                            Pomodoro Focus
-                          </span>
-                        </div>
-                        <div className="flex items-center gap-1 shrink-0">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setPomodoroCustomInput(String(pomodoroMinutes));
-                              setPomodoroEditOpen((o) => !o);
-                            }}
-                            title="Đặt thời gian tập trung"
-                            className={`px-1.5 py-0.5 rounded-lg text-[10px] font-semibold flex items-center gap-1 border transition-colors cursor-pointer ${pomodoroEditOpen
-                              ? 'bg-indigo-600 text-white border-indigo-500'
-                              : 'bg-white/60 hover:bg-white/90 dark:bg-white/10 dark:hover:bg-white/20 border-white/65 dark:border-white/15 text-slate-600 dark:text-slate-300'
-                              }`}
-                          >
-                            <Clock className="w-2.5 h-2.5 shrink-0" />
-                            <span>Set</span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setTimerRunning(false);
-                              setSecondsLeft(pomodoroMinutes * 60);
-                            }}
-                            title={`Đặt lại ${String(pomodoroMinutes).padStart(2, '0')}:00`}
-                            className="p-1 rounded-lg text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-white transition-colors cursor-pointer"
-                          >
-                            <RotateCcw className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
-                      </div>
-
-                      {pomodoroEditOpen ? (
-                        <div key="pomo-edit" className="flex flex-col gap-2 min-w-0 w-full animate-apple-sheet">
-                          <div className="grid grid-cols-2 gap-1.5 min-w-0">
-                            {[15, 25, 45, 60].map((mins) => (
-                              <button
-                                type="button"
-                                key={mins}
-                                onClick={() => applyPomodoroDuration(mins)}
-                                className={`py-1.5 px-1.5 rounded-xl text-[11px] font-semibold border cursor-pointer transition-all text-center apple-press ${pomodoroMinutes === mins
-                                  ? 'bg-indigo-600 text-white border-indigo-500 shadow-xs'
-                                  : 'bg-white/60 hover:bg-white dark:bg-white/10 dark:hover:bg-white/20 border-white/65 dark:border-white/15 text-slate-700 dark:text-slate-200'
-                                  }`}
-                              >
-                                {mins} phút
-                              </button>
-                            ))}
-                          </div>
-                          <form
-                            onSubmit={(e) => {
-                              e.preventDefault();
-                              applyPomodoroDuration(pomodoroCustomInput);
-                            }}
-                            className="flex items-center gap-1.5 min-w-0 w-full"
-                          >
-                            <input
-                              type="number"
-                              min={1}
-                              max={180}
-                              value={pomodoroCustomInput}
-                              onChange={(e) => setPomodoroCustomInput(e.target.value)}
-                              placeholder="Phút..."
-                              aria-label="Số phút Pomodoro"
-                              className="w-0 flex-1 min-w-0 px-2.5 py-1.5 rounded-xl bg-white/80 dark:bg-white/10 border border-white/75 dark:border-white/20 text-xs font-mono-timer text-slate-900 dark:text-white focus:outline-none focus:border-indigo-400 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
-                            />
-                            <button
-                              type="submit"
-                              className="px-3 py-1.5 rounded-xl bg-[#0071E3] hover:bg-[#0077ED] text-white text-[11px] font-semibold cursor-pointer shrink-0 apple-press"
-                            >
-                              Đặt
-                            </button>
-                          </form>
-                          <button
-                            type="button"
-                            onClick={() => setPomodoroEditOpen(false)}
-                            className="w-full py-1.5 px-3 rounded-full bg-white/60 hover:bg-white/90 dark:bg-white/10 dark:hover:bg-white/20 border border-white/70 dark:border-white/15 text-[11px] font-semibold text-slate-700 dark:text-slate-200 cursor-pointer apple-press"
-                          >
-                            Quay lại đồng hồ
-                          </button>
-                        </div>
-                      ) : (
-                        <div key="pomo-timer" className="flex flex-col gap-2 min-w-0 w-full animate-apple-tab">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setPomodoroCustomInput(String(pomodoroMinutes));
-                              setPomodoroEditOpen(true);
-                            }}
-                            title="Bấm để chỉnh thời gian"
-                            className="text-left font-mono-timer text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 dark:text-white hover:text-indigo-700 dark:hover:text-indigo-300 transition-colors cursor-pointer truncate"
-                          >
-                            {formattedTime}
-                          </button>
-
-                          <div className="h-1 w-full rounded-full bg-white/45 dark:bg-white/10 overflow-hidden">
-                            <div
-                              className="h-full rounded-full bg-gradient-to-r from-indigo-500 to-rose-500 transition-all duration-300"
-                              style={{
-                                width: `${Math.min(
-                                  100,
-                                  Math.max(
-                                    0,
-                                    ((pomodoroMinutes * 60 - secondsLeft) /
-                                      Math.max(1, pomodoroMinutes * 60)) *
-                                    100
-                                  )
-                                )}%`,
-                              }}
-                            />
-                          </div>
-
-                          <p className="text-[11px] text-slate-600 dark:text-slate-300 truncate">
-                            {timerRunning
-                              ? 'Đang tập trung...'
-                              : `Phiên kính lỏng · ${pomodoroMinutes} phút`}
-                          </p>
-
-                          <button
-                            onClick={() => setTimerRunning((r) => !r)}
-                            className={`w-full py-2 px-3 rounded-full text-xs font-semibold flex items-center justify-center gap-1.5 transition-all duration-200 cursor-pointer apple-press shadow-[inset_0_1px_1px_rgba(255,255,255,0.5),0_4px_14px_rgba(79,70,229,0.28)] ${timerRunning
-                              ? 'bg-amber-500/90 hover:bg-amber-500 text-white'
-                              : 'bg-indigo-600/90 hover:bg-indigo-600 text-white'
-                              }`}
-                          >
-                            {timerRunning ? (
-                              <>
-                                <Pause className="w-3.5 h-3.5 shrink-0" />
-                                <span className="truncate">Tạm dừng</span>
-                              </>
-                            ) : (
-                              <>
-                                <Play className="w-3.5 h-3.5 shrink-0" />
-                                <span className="truncate">Bắt đầu</span>
-                              </>
-                            )}
-                          </button>
-                        </div>
-                      )}
-                    </div>
-                  ) : (
-                    <button
-                      onClick={() => setTimerRunning((r) => !r)}
-                      title={`Pomodoro ${formattedTime}`}
-                      className="w-full py-2.5 rounded-full bg-indigo-600/90 hover:bg-indigo-600 text-white flex flex-col items-center gap-0.5 text-[10px] font-mono-timer font-bold cursor-pointer shadow-md"
-                    >
-                      {timerRunning ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
-                      <span>{formattedTime.slice(0, 2)}m</span>
-                    </button>
+                {/* Main Menu with Apple Sliding Glass Pill */}
+                <nav className="relative flex flex-col gap-1">
+                  {(!sidebarCollapsed || mobileMenuOpen) && (
+                    <div
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-x-0 top-0 h-[38px] rounded-xl bg-white/75 dark:bg-white/15 shadow-sm border border-white/85 dark:border-white/25 apple-spring-slide"
+                      style={{ transform: `translateY(${activeTabIndex * 42}px)` }}
+                    />
                   )}
+                  {navItems.map((item) => {
+                    const Icon = item.icon;
+                    const isActive = activeTab === item.id;
+                    return (
+                      <button
+                        key={item.id}
+                        onClick={() => {
+                          handleSwitchTab(item.id);
+                          setMobileMenuOpen(false);
+                        }}
+                        title={item.label}
+                        className={`relative z-10 h-[38px] flex items-center ${sidebarCollapsed && !mobileMenuOpen ? 'justify-center px-2' : 'px-3'
+                          } rounded-xl text-[13px] apple-press cursor-pointer ${isActive
+                            ? sidebarCollapsed && !mobileMenuOpen
+                              ? 'bg-white/75 dark:bg-white/15 shadow-sm border border-white/80 dark:border-white/25 text-indigo-700 dark:text-white font-semibold'
+                              : 'text-indigo-700 dark:text-white font-semibold'
+                            : 'text-slate-700 dark:text-slate-300 hover:bg-white/35 dark:hover:bg-white/10 font-medium'
+                          }`}
+                      >
+                        <Icon className="w-4 h-4 shrink-0" />
+                        {(!sidebarCollapsed || mobileMenuOpen) && (
+                          <span className="ml-2.5 truncate">{item.label}</span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </nav>
+
+                {/* Projects List */}
+                <div className="flex flex-col gap-1.5">
+                  {!sidebarCollapsed && (
+                    <div className="flex items-center justify-between px-3 text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                      <span>Dự án</span>
+                      {selectedProject !== 'all' && (
+                        <button
+                          onClick={() => setSelectedProject('all')}
+                          className="text-[10px] font-semibold normal-case text-indigo-600 dark:text-indigo-300 hover:underline cursor-pointer"
+                        >
+                          Tất cả
+                        </button>
+                      )}
+                    </div>
+                  )}
+                  <div className="flex flex-col gap-1">
+                    {PROJECTS.map((proj) => {
+                      const isSelected = selectedProject === proj.id;
+                      return (
+                        <button
+                          key={proj.id}
+                          onClick={() =>
+                            setSelectedProject((cur) => (cur === proj.id ? 'all' : proj.id))
+                          }
+                          title={`Lọc dự án: ${proj.name}`}
+                          className={`flex items-center ${sidebarCollapsed ? 'justify-center px-2' : 'justify-between px-3'
+                            } py-2 rounded-xl text-[13px] transition-all duration-200 cursor-pointer ${isSelected
+                              ? 'bg-white/70 dark:bg-white/15 border border-white/75 dark:border-white/20 text-slate-900 dark:text-white font-semibold shadow-sm'
+                              : 'text-slate-700 dark:text-slate-300 hover:bg-white/40 dark:hover:bg-white/10 border border-transparent font-medium'
+                            }`}
+                        >
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${proj.dotClass}`} />
+                            {!sidebarCollapsed && <span className="truncate">{proj.name}</span>}
+                          </div>
+                          {!sidebarCollapsed && (
+                            <span className="text-[11px] text-slate-500 dark:text-slate-400 font-medium">
+                              {projectTaskCounts[proj.id]}
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
               </div>
+
+              {/* Thẻ Thời tiết hôm nay */}
+              <div className="flex flex-col gap-2.5 min-w-0 shrink-0">
+                <WeatherWidget
+                  collapsed={sidebarCollapsed && !mobileMenuOpen}
+                  onExpandSidebar={() => setSidebarCollapsed(false)}
+                />
+              </div>
+            </div>
           </aside>
 
           {/* THANH KÉO THẢ ĐỘ RỘNG SIDEBAR ↔ KHU VỰC CHÍNH */}
@@ -5197,8 +4979,8 @@ export default function App() {
                   onClick={() => setAppearanceOpen((o) => !o)}
                   title="Tùy chỉnh độ trong suốt kính & đổi nền"
                   className={`h-9 flex items-center gap-1.5 px-3.5 rounded-full backdrop-blur-xl border text-xs font-semibold transition-colors cursor-pointer shadow-[inset_0_1px_1px_rgba(255,255,255,0.6)] ${appearanceOpen
-                      ? 'bg-indigo-600/90 text-white border-indigo-400/70'
-                      : 'bg-white/55 hover:bg-white/80 dark:bg-white/10 dark:hover:bg-white/15 border-white/70 dark:border-white/20 text-slate-700 dark:text-slate-200'
+                    ? 'bg-indigo-600/90 ff-accent-bg text-white border-indigo-400/70 ff-accent-border'
+                    : 'bg-white/55 hover:bg-white/80 dark:bg-white/10 dark:hover:bg-white/15 border-white/70 dark:border-white/20 text-slate-700 dark:text-slate-200'
                     }`}
                 >
                   <SlidersHorizontal className="w-3.5 h-3.5" />
@@ -5215,311 +4997,335 @@ export default function App() {
                   {darkMode ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
                 </button>
               </div>
-          </header>
+            </header>
 
-          {/* Main Scroll Area */}
-          <div
-            ref={mainScrollRef}
-            className="liquid-scroll flex-1 overflow-y-auto px-4 sm:px-7 py-4 sm:py-5"
-          >
+            {/* Main Scroll Area */}
             <div
-              key={activeTab}
-              className={`h-full ${tabTransitionDir > 0
+              ref={mainScrollRef}
+              className="liquid-scroll flex-1 overflow-y-auto px-4 sm:px-7 pt-4 sm:pt-5"
+            >
+              <div
+                key={activeTab}
+                className={`${activeTab === 'notes' ? 'h-full pb-4 sm:pb-5' : 'pb-5 sm:pb-6'} ${tabTransitionDir > 0
                   ? 'animate-apple-page-next'
                   : tabTransitionDir < 0
                     ? 'animate-apple-page-prev'
                     : 'animate-apple-tab'
-                }`}
-            >
-              {/* TODAY / TASKS VIEW */}
-              {(activeTab === 'today' || activeTab === 'tasks') && (
-                <div className="flex flex-col gap-5 w-full">
-                  {activeTab === 'today' && (
-                    <section className="flex flex-col gap-3">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <Target className="w-4 h-4 text-indigo-600 dark:text-indigo-300" />
-                          <h2 className="text-[13px] font-bold text-slate-900 dark:text-white">
-                            Mục tiêu trọng tâm
-                          </h2>
-                          <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-white/65 dark:bg-white/10 border border-white/75 dark:border-white/15 text-[11px] font-mono-timer font-semibold text-slate-700 dark:text-slate-200">
-                            <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-                            <span>{nowTimeFull}</span>
-                            <span className="text-slate-400">·</span>
-                            <span className="font-sans text-[10px] text-emerald-700 dark:text-emerald-300">
-                              {sseConnected ? 'Realtime' : isSelectedToday ? 'Hôm nay' : formatShortDateVi(selectedDate)}
+                  }`}
+              >
+                {/* TODAY / TASKS VIEW */}
+                {(activeTab === 'today' || activeTab === 'tasks') && (
+                  <div className="flex flex-col gap-5 w-full">
+                    {activeTab === 'today' && (
+                      <section className="flex flex-col gap-3">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <Target className="w-4 h-4 text-indigo-600 dark:text-indigo-300" />
+                            <h2 className="text-[13px] font-bold text-slate-900 dark:text-white">
+                              Mục tiêu trọng tâm
+                            </h2>
+                            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-white/65 dark:bg-white/10 border border-white/75 dark:border-white/15 text-[11px] font-mono-timer font-semibold text-slate-700 dark:text-slate-200">
+                              <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
+                              <span>{nowTimeFull}</span>
+                              <span className="text-slate-400">·</span>
+                              <span className="font-sans text-[10px] text-emerald-700 dark:text-emerald-300">
+                                {sseConnected ? 'Đã đồng bộ' : isSelectedToday ? 'Hôm nay' : formatShortDateVi(selectedDate)}
+                              </span>
                             </span>
-                          </span>
+                          </div>
+
+                          <div className="flex items-center gap-2">
+                            <span className="text-xs font-semibold text-indigo-700 dark:text-indigo-300">
+                              {top3DoneCount} / {currentGoals.length} hoàn thành
+                            </span>
+                            {currentGoals.length > 0 && (
+                              <button
+                                type="button"
+                                onClick={openNewGoalModal}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-white/70 hover:bg-white dark:bg-white/10 dark:hover:bg-white/20 border border-white/75 dark:border-white/20 text-[11px] font-semibold text-indigo-700 dark:text-indigo-300 transition-colors apple-press cursor-pointer"
+                              >
+                                <Plus className="w-3 h-3" />
+                                Thêm mục tiêu
+                              </button>
+                            )}
+                          </div>
                         </div>
 
-                        <div className="flex items-center gap-2">
-                          <span className="text-xs font-semibold text-indigo-700 dark:text-indigo-300">
-                            {top3DoneCount} / {currentGoals.length} hoàn thành
-                          </span>
-                          {currentGoals.length > 0 && (
+                        {currentGoals.length > 0 && (
+                          <div className="h-1.5 w-full rounded-full bg-white/45 dark:bg-white/10 overflow-hidden">
+                            <div
+                              className="h-full rounded-full bg-gradient-to-r from-indigo-500 via-sky-500 to-emerald-500 transition-all duration-500"
+                              style={{
+                                width: `${Math.round((top3DoneCount / currentGoals.length) * 100)}%`,
+                              }}
+                            />
+                          </div>
+                        )}
+
+                        {currentGoals.length === 0 ? (
+                          <div
+                            className={`rounded-2xl p-5 liquid-card border border-dashed border-white/75 dark:border-white/20 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3`}
+                          >
+                            <div>
+                              <p className="text-[13px] font-semibold text-slate-900 dark:text-white">
+                                Chưa có mục tiêu trọng tâm cho {isSelectedToday ? 'hôm nay' : formatShortDateVi(selectedDate)}
+                              </p>
+                              <p className="text-[11px] text-slate-600 dark:text-slate-300 mt-0.5">
+                                Đặt 1–3 mục tiêu quan trọng nhất để theo dõi tiến độ theo thời gian thực.
+                              </p>
+                            </div>
                             <button
                               type="button"
                               onClick={openNewGoalModal}
-                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-white/70 hover:bg-white dark:bg-white/10 dark:hover:bg-white/20 border border-white/75 dark:border-white/20 text-[11px] font-semibold text-indigo-700 dark:text-indigo-300 transition-colors apple-press cursor-pointer"
+                              className="px-3.5 py-1.5 rounded-full bg-[#0071E3] hover:bg-[#0077ED] text-white text-xs font-semibold flex items-center gap-1.5 apple-press cursor-pointer shrink-0 shadow-sm"
                             >
-                              <Plus className="w-3 h-3" />
-                              Thêm mục tiêu
+                              <Plus className="w-3.5 h-3.5" />
+                              Tạo mục tiêu
                             </button>
-                          )}
-                        </div>
-                      </div>
-
-                      {currentGoals.length > 0 && (
-                        <div className="h-1.5 w-full rounded-full bg-white/45 dark:bg-white/10 overflow-hidden">
-                          <div
-                            className="h-full rounded-full bg-gradient-to-r from-indigo-500 via-sky-500 to-emerald-500 transition-all duration-500"
-                            style={{
-                              width: `${Math.round((top3DoneCount / currentGoals.length) * 100)}%`,
-                            }}
-                          />
-                        </div>
-                      )}
-
-                      {currentGoals.length === 0 ? (
-                        <div
-                          className={`rounded-2xl p-5 liquid-card border border-dashed border-white/75 dark:border-white/20 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3`}
-                        >
-                          <div>
-                            <p className="text-[13px] font-semibold text-slate-900 dark:text-white">
-                              Chưa có mục tiêu trọng tâm cho {isSelectedToday ? 'hôm nay' : formatShortDateVi(selectedDate)}
-                            </p>
-                            <p className="text-[11px] text-slate-600 dark:text-slate-300 mt-0.5">
-                              Đặt 1–3 mục tiêu quan trọng nhất để theo dõi tiến độ theo thời gian thực.
-                            </p>
                           </div>
-                          <button
-                            type="button"
-                            onClick={openNewGoalModal}
-                            className="px-3.5 py-1.5 rounded-full bg-[#0071E3] hover:bg-[#0077ED] text-white text-xs font-semibold flex items-center gap-1.5 apple-press cursor-pointer shrink-0 shadow-sm"
-                          >
-                            <Plus className="w-3.5 h-3.5" />
-                            Tạo mục tiêu
-                          </button>
-                        </div>
-                      ) : (
-                        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3.5">
-                          {currentGoals.map((goal) => {
-                            const proj = projectMap[goal.projectId] || PROJECTS[1];
-                            return (
-                              <div
-                                key={goal.id}
-                                onClick={() => toggleGoal(goal.id)}
-                                className={`group min-w-0 rounded-2xl p-4 liquid-card border transition-all duration-300 hover:-translate-y-0.5 cursor-pointer flex flex-col justify-between gap-3 ${goal.done
-                                  ? 'border-white/50 dark:border-white/10 opacity-75 shadow-[inset_0_1px_1px_rgba(255,255,255,0.45)]'
-                                  : TOP3_GLOW[goal.priority] || TOP3_GLOW['Trung bình']
-                                  }`}
-                              >
-                                <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
-                                  <span
-                                    className={`text-[11px] font-semibold px-2.5 py-0.5 rounded-full max-w-full break-words [overflow-wrap:anywhere] ${proj.badgeClass}`}
-                                  >
-                                    {goal.label}
-                                  </span>
-                                  <div className="flex items-center gap-1 shrink-0 ml-auto">
-                                    <button
-                                      type="button"
-                                      onClick={(e) => {
-                                        e.stopPropagation();
-                                        openEditGoalModal(goal);
-                                      }}
-                                      title="Chỉnh sửa mục tiêu"
-                                      className="opacity-80 sm:opacity-0 sm:group-hover:opacity-100 p-1 rounded-lg hover:bg-white/60 dark:hover:bg-white/15 text-slate-500 hover:text-indigo-600 transition-opacity cursor-pointer"
-                                    >
-                                      <Pencil className="w-3 h-3" />
-                                    </button>
-                                    <button
-                                      type="button"
-                                      onClick={(e) => {
-                                        e.stopPropagation();
-                                        handleDeleteGoal(goal.id, goal.date || selectedDate);
-                                      }}
-                                      title="Xóa mục tiêu"
-                                      className="opacity-80 sm:opacity-0 sm:group-hover:opacity-100 p-1 rounded-lg hover:bg-rose-500/15 text-slate-500 hover:text-rose-500 transition-opacity cursor-pointer"
-                                    >
-                                      <Trash2 className="w-3 h-3" />
-                                    </button>
-                                    <div
-                                      className={`w-5 h-5 rounded-full border flex items-center justify-center transition-all ml-0.5 ${goal.done
-                                        ? 'bg-emerald-500 border-emerald-400 text-white shadow-[0_0_10px_rgba(16,185,129,0.5)] animate-apple-pop'
-                                        : 'border-white/80 dark:border-white/30 bg-white/40 dark:bg-white/5 group-hover:border-indigo-400'
-                                        }`}
-                                    >
-                                      {goal.done && <Check className="w-3 h-3" />}
-                                    </div>
-                                  </div>
-                                </div>
-
-                                <p
-                                  className={`text-[13px] font-semibold leading-snug break-words [overflow-wrap:anywhere] ${goal.done
-                                    ? 'line-through text-slate-500 dark:text-slate-400'
-                                    : 'text-slate-900 dark:text-white'
+                        ) : (
+                          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3.5">
+                            {currentGoals.map((goal) => {
+                              const proj = projectMap[goal.projectId] || PROJECTS[1];
+                              return (
+                                <div
+                                  key={goal.id}
+                                  onClick={() => toggleGoal(goal.id)}
+                                  className={`group min-w-0 rounded-2xl p-4 liquid-card border transition-all duration-300 hover:-translate-y-0.5 cursor-pointer flex flex-col justify-between gap-3 ${goal.done
+                                    ? 'border-white/50 dark:border-white/10 opacity-75 shadow-[inset_0_1px_1px_rgba(255,255,255,0.45)]'
+                                    : TOP3_GLOW[goal.priority] || TOP3_GLOW['Trung bình']
                                     }`}
                                 >
-                                  {goal.title}
-                                </p>
+                                  <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
+                                    <span
+                                      className={`text-[11px] font-semibold px-2.5 py-0.5 rounded-full max-w-full break-words [overflow-wrap:anywhere] ${proj.badgeClass}`}
+                                    >
+                                      {goal.label}
+                                    </span>
+                                    <div className="flex items-center gap-1 shrink-0 ml-auto">
+                                      <button
+                                        type="button"
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          if (goal._task) openEditTaskModal(goal._task);
+                                          else openEditGoalModal(goal);
+                                        }}
+                                        title={goal._task ? 'Chỉnh sửa công việc' : 'Chỉnh sửa mục tiêu'}
+                                        className="opacity-80 sm:opacity-0 sm:group-hover:opacity-100 p-1 rounded-lg hover:bg-white/60 dark:hover:bg-white/15 text-slate-500 hover:text-indigo-600 transition-opacity cursor-pointer"
+                                      >
+                                        <Pencil className="w-3 h-3" />
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          if (goal.sourceTaskId) unpinTaskFocusGoal(goal.sourceTaskId);
+                                          else handleDeleteGoal(goal.id, goal.date || selectedDate);
+                                        }}
+                                        title={goal.sourceTaskId ? 'Gỡ khỏi mục tiêu trọng tâm' : 'Xóa mục tiêu'}
+                                        className="opacity-80 sm:opacity-0 sm:group-hover:opacity-100 p-1 rounded-lg hover:bg-rose-500/15 text-slate-500 hover:text-rose-500 transition-opacity cursor-pointer"
+                                      >
+                                        {goal.sourceTaskId ? <X className="w-3 h-3" /> : <Trash2 className="w-3 h-3" />}
+                                      </button>
+                                      <div
+                                        className={`w-5 h-5 rounded-full border flex items-center justify-center transition-all ml-0.5 ${goal.done
+                                          ? 'bg-emerald-500 border-emerald-400 text-white shadow-[0_0_10px_rgba(16,185,129,0.5)] animate-apple-pop'
+                                          : 'border-white/80 dark:border-white/30 bg-white/40 dark:bg-white/5 group-hover:border-indigo-400'
+                                          }`}
+                                      >
+                                        {goal.done && <Check className="w-3 h-3" />}
+                                      </div>
+                                    </div>
+                                  </div>
 
-                                <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-600 dark:text-slate-300 font-medium min-w-0">
-                                  <span className={`w-2 h-2 rounded-full shrink-0 ${proj.dotClass}`} />
-                                  <span className="shrink-0">{proj.name}</span>
-                                  <span>·</span>
-                                  <span className="break-words [overflow-wrap:anywhere] min-w-0">
-                                    {goal.done ? 'Đã hoàn thành' : goal.timeHint || 'Hôm nay'}
-                                  </span>
+                                  <p
+                                    className={`text-[13px] font-semibold leading-snug break-words [overflow-wrap:anywhere] ${goal.done
+                                      ? 'line-through text-slate-500 dark:text-slate-400'
+                                      : 'text-slate-900 dark:text-white'
+                                      }`}
+                                  >
+                                    {goal.title}
+                                  </p>
+
+                                  <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-600 dark:text-slate-300 font-medium min-w-0">
+                                    <span className={`w-2 h-2 rounded-full shrink-0 ${proj.dotClass}`} />
+                                    <span className="shrink-0">{proj.name}</span>
+                                    <span>·</span>
+                                    <span className="break-words [overflow-wrap:anywhere] min-w-0">
+                                      {goal.done ? 'Đã hoàn thành' : goal.timeHint || 'Hôm nay'}
+                                    </span>
+                                  </div>
                                 </div>
-                              </div>
-                            );
-                          })}
-                        </div>
-                      )}
-                    </section>
-                  )}
+                              );
+                            })}
+                          </div>
+                        )}
+                      </section>
+                    )}
 
-                  {/* Quick Add Task — Liquid Glass Input Bar */}
-                  <form
-                    onSubmit={handleAddTask}
-                    className="flex flex-wrap sm:flex-nowrap items-center gap-2 p-2.5 pl-3.5 rounded-2xl backdrop-blur-xl bg-white/55 dark:bg-slate-900/50 border border-white/70 dark:border-white/20 shadow-[inset_0_1px_1px_rgba(255,255,255,0.7),0_8px_24px_rgba(0,0,0,0.05)] focus-within:bg-white/75 dark:focus-within:bg-slate-900/70 transition-all"
-                  >
-                    <div className="flex items-center gap-2.5 w-full sm:w-auto sm:flex-1 min-w-0">
-                      <PlusCircle className="w-4 h-4 text-indigo-600 dark:text-indigo-300 shrink-0" />
-                      <input
-                        type="text"
-                        value={quickTaskText}
-                        onChange={(e) => setQuickTaskText(e.target.value)}
-                        placeholder={`Thêm nhanh công việc cho ${formatTaskDateMilestone(selectedDate, systemTodayKey).short}... (Enter để lưu)`}
-                        className="flex-1 min-w-0 bg-transparent text-[13px] text-slate-900 dark:text-white placeholder:text-slate-500 dark:placeholder:text-slate-400 focus:outline-none"
-                      />
-                    </div>
-                    <div className="grid grid-cols-[1fr_1fr_auto] sm:flex items-center justify-end gap-2 w-full sm:w-auto shrink-0">
-                      <select
-                        value={quickTaskProject}
-                        onChange={(e) => setQuickTaskProject(e.target.value)}
-                        className="h-9 sm:h-auto text-[11.5px] sm:text-[11px] font-medium px-2.5 py-1.5 rounded-xl bg-white/60 dark:bg-white/10 border border-white/60 dark:border-white/15 text-slate-700 dark:text-slate-200 focus:outline-none cursor-pointer min-w-0"
-                      >
-                        {PROJECTS.map((p) => (
-                          <option key={p.id} value={p.id} className="bg-white dark:bg-slate-900">
-                            {p.name}
+                    {/* Quick Add Task — Liquid Glass Input Bar */}
+                    <form
+                      onSubmit={handleAddTask}
+                      className="flex flex-wrap sm:flex-nowrap items-center gap-2 p-2.5 pl-3.5 rounded-2xl backdrop-blur-xl bg-white/55 dark:bg-slate-900/50 border border-white/70 dark:border-white/20 shadow-[inset_0_1px_1px_rgba(255,255,255,0.7),0_8px_24px_rgba(0,0,0,0.05)] focus-within:bg-white/75 dark:focus-within:bg-slate-900/70 transition-all"
+                    >
+                      <div className="flex items-center gap-2.5 w-full sm:w-auto sm:flex-1 min-w-0">
+                        <PlusCircle className="w-4 h-4 text-indigo-600 dark:text-indigo-300 shrink-0" />
+                        <input
+                          type="text"
+                          value={quickTaskText}
+                          onChange={(e) => setQuickTaskText(e.target.value)}
+                          placeholder={`Thêm nhanh công việc cho ${formatTaskDateMilestone(selectedDate, systemTodayKey).short}... (Enter để lưu)`}
+                          className="flex-1 min-w-0 bg-transparent text-[13px] text-slate-900 dark:text-white placeholder:text-slate-500 dark:placeholder:text-slate-400 focus:outline-none"
+                        />
+                      </div>
+                      <div className="grid grid-cols-[1fr_1fr_auto] sm:flex items-center justify-end gap-2 w-full sm:w-auto shrink-0">
+                        <select
+                          value={quickTaskProject}
+                          onChange={(e) => setQuickTaskProject(e.target.value)}
+                          className="h-9 sm:h-auto text-[11.5px] sm:text-[11px] font-medium px-2.5 py-1.5 rounded-xl bg-white/60 dark:bg-white/10 border border-white/60 dark:border-white/15 text-slate-700 dark:text-slate-200 focus:outline-none cursor-pointer min-w-0"
+                        >
+                          {PROJECTS.map((p) => (
+                            <option key={p.id} value={p.id} className="bg-white dark:bg-slate-900">
+                              {p.name}
+                            </option>
+                          ))}
+                        </select>
+                        <select
+                          value={quickTaskPriority}
+                          onChange={(e) => setQuickTaskPriority(e.target.value)}
+                          className="h-9 sm:h-auto text-[11.5px] sm:text-[11px] font-medium px-2.5 py-1.5 rounded-xl bg-white/60 dark:bg-white/10 border border-white/60 dark:border-white/15 text-slate-700 dark:text-slate-200 focus:outline-none cursor-pointer min-w-0"
+                        >
+                          <option value="Cao" className="bg-white dark:bg-slate-900">
+                            Ưu tiên: Cao
                           </option>
-                        ))}
-                      </select>
-                      <select
-                        value={quickTaskPriority}
-                        onChange={(e) => setQuickTaskPriority(e.target.value)}
-                        className="h-9 sm:h-auto text-[11.5px] sm:text-[11px] font-medium px-2.5 py-1.5 rounded-xl bg-white/60 dark:bg-white/10 border border-white/60 dark:border-white/15 text-slate-700 dark:text-slate-200 focus:outline-none cursor-pointer min-w-0"
-                      >
-                        <option value="Cao" className="bg-white dark:bg-slate-900">
-                          Ưu tiên: Cao
-                        </option>
-                        <option value="Trung bình" className="bg-white dark:bg-slate-900">
-                          Ưu tiên: TB
-                        </option>
-                        <option value="Thấp" className="bg-white dark:bg-slate-900">
-                          Ưu tiên: Thấp
-                        </option>
-                      </select>
-                      <button
-                        type="submit"
-                        className="h-9 sm:h-auto px-4 py-1.5 rounded-xl bg-indigo-600/90 hover:bg-indigo-600 text-white text-xs font-semibold apple-press cursor-pointer shrink-0 shadow-[inset_0_1px_1px_rgba(255,255,255,0.4)]"
-                      >
-                        Thêm
-                      </button>
-                    </div>
-                  </form>
+                          <option value="Trung bình" className="bg-white dark:bg-slate-900">
+                            Ưu tiên: TB
+                          </option>
+                          <option value="Thấp" className="bg-white dark:bg-slate-900">
+                            Ưu tiên: Thấp
+                          </option>
+                        </select>
+                        <button
+                          type="submit"
+                          className="h-9 sm:h-auto px-4 py-1.5 rounded-xl bg-indigo-600/90 hover:bg-indigo-600 text-white text-xs font-semibold apple-press cursor-pointer shrink-0 shadow-[inset_0_1px_1px_rgba(255,255,255,0.4)]"
+                        >
+                          Thêm
+                        </button>
+                      </div>
+                    </form>
 
-                  {/* Task List */}
-                  <section className="flex flex-col gap-3">
-                    <div className="flex flex-col gap-2">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex items-center gap-2 min-w-0">
-                          <h2 className="text-[13px] font-bold text-slate-900 dark:text-white truncate">
-                            Danh sách công việc ({filteredTasks.length})
-                          </h2>
-                          <button
-                            type="button"
-                            onClick={openCreateTaskModal}
-                            className="h-7 px-2.5 rounded-full bg-white/65 hover:bg-white dark:bg-white/10 dark:hover:bg-white/20 border border-white/70 dark:border-white/15 text-[11px] font-semibold text-indigo-700 dark:text-indigo-300 flex items-center gap-1 apple-press cursor-pointer shrink-0"
-                          >
-                            <Plus className="w-3 h-3" />
-                            Chi tiết
-                          </button>
+                    {/* Task List */}
+                    <section className="flex flex-col gap-3">
+                      <div className="flex flex-col gap-2">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-2 min-w-0">
+                            <h2 className="text-[13px] font-bold text-slate-900 dark:text-white truncate">
+                              Danh sách công việc ({filteredTasks.length})
+                            </h2>
+                            <button
+                              type="button"
+                              onClick={openCreateTaskModal}
+                              className="h-7 px-2.5 rounded-full bg-white/65 hover:bg-white dark:bg-white/10 dark:hover:bg-white/20 border border-white/70 dark:border-white/15 text-[11px] font-semibold text-indigo-700 dark:text-indigo-300 flex items-center gap-1 apple-press cursor-pointer shrink-0"
+                            >
+                              <Plus className="w-3 h-3" />
+                              Chi tiết
+                            </button>
+                          </div>
+
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <div className="inline-flex sm:hidden items-center p-0.5 rounded-full bg-white/50 dark:bg-white/10 border border-white/65 dark:border-white/15">
+                              <button
+                                type="button"
+                                onClick={() => setTaskViewMode('list')}
+                                title="Hiển thị dạng danh sách"
+                                aria-label="Hiển thị dạng danh sách"
+                                aria-pressed={taskViewMode !== 'cards'}
+                                className={`p-1.5 rounded-full transition-colors cursor-pointer ${taskViewMode !== 'cards'
+                                    ? 'bg-white/90 dark:bg-white/20 text-indigo-700 dark:text-white shadow-xs'
+                                    : 'text-slate-600 dark:text-slate-300'
+                                  }`}
+                              >
+                                <ListChecks className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setTaskViewMode('cards')}
+                                title="Hiển thị dạng thẻ"
+                                aria-label="Hiển thị dạng thẻ"
+                                aria-pressed={taskViewMode === 'cards'}
+                                className={`p-1.5 rounded-full transition-colors cursor-pointer ${taskViewMode === 'cards'
+                                    ? 'bg-white/90 dark:bg-white/20 text-indigo-700 dark:text-white shadow-xs'
+                                    : 'text-slate-600 dark:text-slate-300'
+                                  }`}
+                              >
+                                <LayoutGrid className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+
+                            <div className="hidden sm:inline-flex items-center p-0.5 rounded-full bg-white/50 dark:bg-white/10 border border-white/65 dark:border-white/15">
+                              <button
+                                type="button"
+                                onClick={() => setTaskViewMode('list')}
+                                title="Hiển thị dạng danh sách"
+                                aria-label="Hiển thị dạng danh sách"
+                                aria-pressed={taskViewMode !== 'cards'}
+                                className={`px-2.5 py-1 rounded-full text-[11px] font-semibold flex items-center gap-1 transition-colors cursor-pointer ${taskViewMode !== 'cards'
+                                    ? 'bg-white/90 dark:bg-white/20 text-indigo-700 dark:text-white shadow-xs'
+                                    : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                                  }`}
+                              >
+                                <ListChecks className="w-3 h-3" />
+                                <span>Danh sách</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setTaskViewMode('cards')}
+                                title="Hiển thị dạng thẻ"
+                                aria-label="Hiển thị dạng thẻ"
+                                aria-pressed={taskViewMode === 'cards'}
+                                className={`px-2.5 py-1 rounded-full text-[11px] font-semibold flex items-center gap-1 transition-colors cursor-pointer ${taskViewMode === 'cards'
+                                    ? 'bg-white/90 dark:bg-white/20 text-indigo-700 dark:text-white shadow-xs'
+                                    : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                                  }`}
+                              >
+                                <LayoutGrid className="w-3 h-3" />
+                                <span>Dạng thẻ</span>
+                              </button>
+                            </div>
+
+                            <div className="hidden lg:inline-flex items-center p-0.5 rounded-full bg-white/50 dark:bg-white/10 border border-white/65 dark:border-white/15">
+                              <button
+                                type="button"
+                                onClick={() => setTaskDateScope('selected')}
+                                className={`px-2.5 py-1 rounded-full text-[11px] font-semibold whitespace-nowrap transition-colors cursor-pointer ${taskDateScope === 'selected'
+                                  ? 'bg-indigo-600 text-white shadow-xs'
+                                  : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                                  }`}
+                              >
+                                {formatTaskDateMilestone(selectedDate, systemTodayKey).short}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setTaskDateScope('all')}
+                                className={`px-2.5 py-1 rounded-full text-[11px] font-semibold whitespace-nowrap transition-colors cursor-pointer ${taskDateScope === 'all'
+                                  ? 'bg-indigo-600 text-white shadow-xs'
+                                  : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                                  }`}
+                              >
+                                Tất cả ngày
+                              </button>
+                            </div>
+                          </div>
                         </div>
 
-                        <div className="flex items-center gap-1.5 shrink-0">
-                          <div className="inline-flex sm:hidden items-center p-0.5 rounded-full bg-white/50 dark:bg-white/10 border border-white/65 dark:border-white/15">
-                            <button
-                              type="button"
-                              onClick={() => setTaskViewMode('list')}
-                              title="Hiển thị dạng danh sách"
-                              aria-label="Hiển thị dạng danh sách"
-                              aria-pressed={taskViewMode !== 'cards'}
-                              className={`p-1.5 rounded-full transition-colors cursor-pointer ${
-                                taskViewMode !== 'cards'
-                                  ? 'bg-white/90 dark:bg-white/20 text-indigo-700 dark:text-white shadow-xs'
-                                  : 'text-slate-600 dark:text-slate-300'
-                              }`}
-                            >
-                              <ListChecks className="w-3.5 h-3.5" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setTaskViewMode('cards')}
-                              title="Hiển thị dạng thẻ"
-                              aria-label="Hiển thị dạng thẻ"
-                              aria-pressed={taskViewMode === 'cards'}
-                              className={`p-1.5 rounded-full transition-colors cursor-pointer ${
-                                taskViewMode === 'cards'
-                                  ? 'bg-white/90 dark:bg-white/20 text-indigo-700 dark:text-white shadow-xs'
-                                  : 'text-slate-600 dark:text-slate-300'
-                              }`}
-                            >
-                              <LayoutGrid className="w-3.5 h-3.5" />
-                            </button>
-                          </div>
-
-                          <div className="hidden sm:inline-flex items-center p-0.5 rounded-full bg-white/50 dark:bg-white/10 border border-white/65 dark:border-white/15">
-                            <button
-                              type="button"
-                              onClick={() => setTaskViewMode('list')}
-                              title="Hiển thị dạng danh sách"
-                              aria-label="Hiển thị dạng danh sách"
-                              aria-pressed={taskViewMode !== 'cards'}
-                              className={`px-2.5 py-1 rounded-full text-[11px] font-semibold flex items-center gap-1 transition-colors cursor-pointer ${
-                                taskViewMode !== 'cards'
-                                  ? 'bg-white/90 dark:bg-white/20 text-indigo-700 dark:text-white shadow-xs'
-                                  : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
-                              }`}
-                            >
-                              <ListChecks className="w-3 h-3" />
-                              <span>Danh sách</span>
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setTaskViewMode('cards')}
-                              title="Hiển thị dạng thẻ"
-                              aria-label="Hiển thị dạng thẻ"
-                              aria-pressed={taskViewMode === 'cards'}
-                              className={`px-2.5 py-1 rounded-full text-[11px] font-semibold flex items-center gap-1 transition-colors cursor-pointer ${
-                                taskViewMode === 'cards'
-                                  ? 'bg-white/90 dark:bg-white/20 text-indigo-700 dark:text-white shadow-xs'
-                                  : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
-                              }`}
-                            >
-                              <LayoutGrid className="w-3 h-3" />
-                              <span>Dạng thẻ</span>
-                            </button>
-                          </div>
-
-                          <div className="hidden lg:inline-flex items-center p-0.5 rounded-full bg-white/50 dark:bg-white/10 border border-white/65 dark:border-white/15">
+                        <div className="flex items-center gap-1.5 overflow-x-auto liquid-scroll pb-0.5 sm:pb-0 sm:flex-wrap">
+                          <div className="inline-flex lg:hidden items-center p-0.5 rounded-full bg-white/50 dark:bg-white/10 border border-white/65 dark:border-white/15 mr-0.5 shrink-0">
                             <button
                               type="button"
                               onClick={() => setTaskDateScope('selected')}
-                              className={`px-2.5 py-1 rounded-full text-[11px] font-semibold whitespace-nowrap transition-colors cursor-pointer ${taskDateScope === 'selected'
-                                  ? 'bg-indigo-600 text-white shadow-xs'
-                                  : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                              className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold whitespace-nowrap transition-colors cursor-pointer ${taskDateScope === 'selected'
+                                ? 'bg-indigo-600 text-white shadow-xs'
+                                : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
                                 }`}
                             >
                               {formatTaskDateMilestone(selectedDate, systemTodayKey).short}
@@ -5527,3538 +5333,3695 @@ export default function App() {
                             <button
                               type="button"
                               onClick={() => setTaskDateScope('all')}
-                              className={`px-2.5 py-1 rounded-full text-[11px] font-semibold whitespace-nowrap transition-colors cursor-pointer ${taskDateScope === 'all'
-                                  ? 'bg-indigo-600 text-white shadow-xs'
-                                  : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                              className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold whitespace-nowrap transition-colors cursor-pointer ${taskDateScope === 'all'
+                                ? 'bg-indigo-600 text-white shadow-xs'
+                                : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
                                 }`}
                             >
                               Tất cả ngày
                             </button>
                           </div>
-                        </div>
-                      </div>
 
-                      <div className="flex items-center gap-1.5 overflow-x-auto liquid-scroll pb-0.5 sm:pb-0 sm:flex-wrap">
-                        <div className="inline-flex lg:hidden items-center p-0.5 rounded-full bg-white/50 dark:bg-white/10 border border-white/65 dark:border-white/15 mr-0.5 shrink-0">
-                          <button
-                            type="button"
-                            onClick={() => setTaskDateScope('selected')}
-                            className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold whitespace-nowrap transition-colors cursor-pointer ${taskDateScope === 'selected'
-                                ? 'bg-indigo-600 text-white shadow-xs'
-                                : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
-                              }`}
-                          >
-                            {formatTaskDateMilestone(selectedDate, systemTodayKey).short}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setTaskDateScope('all')}
-                            className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold whitespace-nowrap transition-colors cursor-pointer ${taskDateScope === 'all'
-                                ? 'bg-indigo-600 text-white shadow-xs'
-                                : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
-                              }`}
-                          >
-                            Tất cả ngày
-                          </button>
-                        </div>
-
-                        <span className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-500 dark:text-slate-400 mr-0.5 shrink-0">
-                          <Filter className="w-3.5 h-3.5" />
-                          <span className="hidden lg:inline">Ưu tiên:</span>
-                        </span>
-                        {['Tất cả', 'Cao', 'Trung bình', 'Thấp'].map((prio) => (
-                          <button
-                            key={prio}
-                            onClick={() => setPriorityFilter(prio)}
-                            className={`px-3 py-1 rounded-full text-[11px] font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer border ${priorityFilter === prio
+                          <span className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-500 dark:text-slate-400 mr-0.5 shrink-0">
+                            <Filter className="w-3.5 h-3.5" />
+                            <span className="hidden lg:inline">Ưu tiên:</span>
+                          </span>
+                          {['Tất cả', 'Cao', 'Trung bình', 'Thấp'].map((prio) => (
+                            <button
+                              key={prio}
+                              onClick={() => setPriorityFilter(prio)}
+                              className={`px-3 py-1 rounded-full text-[11px] font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer border ${priorityFilter === prio
                                 ? 'bg-slate-900/90 text-white border-slate-900 dark:bg-white/90 dark:text-slate-900 dark:border-white shadow-sm'
                                 : 'bg-white/50 hover:bg-white/75 text-slate-700 border-white/60 dark:bg-white/10 dark:hover:bg-white/20 dark:text-slate-300 dark:border-white/15'
-                              }`}
-                          >
-                            {prio}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-
-                            {groupedTasksByDate.length === 0 ? (
-                              <div className="rounded-2xl border border-dashed border-white/70 dark:border-white/20 bg-white/30 dark:bg-white/5 p-8 text-center text-xs text-slate-500 dark:text-slate-400">
-                                Không có công việc nào khớp bộ lọc hiện tại.
-                              </div>
-                            ) : (
-                              <div className="flex flex-col gap-4">
-                                {groupedTasksByDate.map((group) => {
-                                  const isActiveDay = group.dateKey === selectedDate;
-                                  const dayBlocks = scheduleByDate[group.dateKey] || [];
-                                  const isGroupDropTarget = dropTargetDateKey === group.dateKey;
-                                  return (
-                                    <div
-                                      key={group.dateKey}
-                                      ref={registerDateGroupEl(group.dateKey)}
-                                      className={`flex flex-col gap-2 rounded-2xl transition-all duration-200 ${isGroupDropTarget
-                                          ? 'ring-2 ring-indigo-500/55 bg-indigo-500/[0.06] p-2 -m-2'
-                                          : ''
-                                        }`}
-                                    >
-                                      {/* Mốc ngày nhận biết nhanh ngày nào có công việc nào */}
-                                      <div className="flex flex-wrap items-center justify-between gap-2 px-1">
-                                        <button
-                                          type="button"
-                                          onClick={() => setSelectedDate(group.dateKey)}
-                                          title="Chuyển lịch trình sang ngày này"
-                                          className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full border text-[11.5px] font-bold transition-all cursor-pointer ${isActiveDay
-                                            ? 'bg-indigo-600/15 border-indigo-400/50 text-indigo-800 dark:text-indigo-200'
-                                            : 'bg-white/55 hover:bg-white/80 dark:bg-white/10 dark:hover:bg-white/15 border-white/70 dark:border-white/15 text-slate-700 dark:text-slate-200'
-                                            }`}
-                                        >
-                                          <Calendar className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-300 shrink-0" />
-                                          <span>{group.meta.title}</span>
-                                          {isActiveDay && (
-                                            <span className="w-1.5 h-1.5 rounded-full bg-indigo-500 ml-0.5" />
-                                          )}
-                                        </button>
-                                        <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
-                                          {group.items.filter((i) => !i.done).length}/{group.items.length} việc
-                                        </span>
-                                      </div>
-
-                                      <div
-                                        className={
-                                          taskViewMode === 'cards'
-                                            ? 'grid grid-cols-1 sm:grid-cols-[repeat(auto-fill,minmax(250px,1fr))] gap-3'
-                                            : 'flex flex-col gap-2.5'
-                                        }
-                                      >
-                                        {group.items.map((task) => {
-                                          const proj = projectMap[task.projectId] || PROJECTS[1];
-                                          const realTaskId = tempToRealTaskIdRef.current[task.id] || task.id;
-                                          const linkedBlocks = dayBlocks.filter(
-                                            (b) => b.taskId && (b.taskId === task.id || b.taskId === realTaskId)
-                                          );
-                                          const {
-                                            isDragging,
-                                            dragClasses,
-                                            ...dragHandlers
-                                          } = getTaskDragProps(task, taskViewMode === 'cards');
-
-                                          if (taskViewMode === 'cards') {
-                                            return (
-                                              <div
-                                                key={task.id}
-                                                {...dragHandlers}
-                                                className={`group rounded-2xl p-4 min-w-0 flex flex-col justify-between gap-3 ${isDragging ? 'border-2' : GLASS_CARD
-                                                  } ${task.done && !isDragging ? 'opacity-65' : ''} ${dragClasses}`}
-                                              >
-                                                {isDragging && (
-                                                  <div className="pointer-events-none absolute inset-0 flex items-center justify-center rounded-2xl z-10">
-                                                    <span className="px-2.5 py-1 rounded-full bg-indigo-600/90 text-white text-[10.5px] font-semibold shadow-sm">
-                                                      Thả để đặt tại đây
-                                                    </span>
-                                                  </div>
-                                                )}
-                                                <div className={`flex items-start justify-between gap-2 min-w-0 ${isDragging ? 'opacity-15 pointer-events-none' : ''}`}>
-                                                  <div className="flex flex-wrap items-center gap-1.5 min-w-0">
-                                                    <span
-                                                      data-task-drag-handle="true"
-                                                      title="Kéo thả để đổi thứ tự"
-                                                      className="touch-none inline-flex items-center p-1 -ml-1.5 rounded-lg hover:bg-white/60 dark:hover:bg-white/15 text-slate-400 group-hover:text-indigo-600 dark:text-slate-500 dark:group-hover:text-indigo-300 cursor-grab active:cursor-grabbing shrink-0 transition-colors"
-                                                    >
-                                                      <GripVertical className="w-3.5 h-3.5" />
-                                                    </span>
-                                                    <span
-                                                      className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${PRIORITY_STYLES[task.priority]}`}
-                                                    >
-                                                      {task.priority}
-                                                    </span>
-                                                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium bg-white/60 dark:bg-white/10 border border-white/60 dark:border-white/15 text-slate-700 dark:text-slate-200">
-                                                      <span className={`w-1.5 h-1.5 rounded-full ${proj.dotClass}`} />
-                                                      {proj.name}
-                                                    </span>
-                                                  </div>
-                                                  <div className="flex items-center gap-1 shrink-0">
-                                                    <button
-                                                      type="button"
-                                                      onClick={() => openEditTaskModal(task)}
-                                                      title="Chỉnh sửa công việc"
-                                                      className="opacity-85 sm:opacity-0 sm:group-hover:opacity-100 p-1 rounded-lg hover:bg-white/60 dark:hover:bg-white/15 text-slate-500 hover:text-indigo-600 transition-opacity cursor-pointer"
-                                                    >
-                                                      <Pencil className="w-3 h-3" />
-                                                    </button>
-                                                    <button
-                                                      type="button"
-                                                      onClick={() => handleDeleteTask(task.id)}
-                                                      title="Xóa công việc"
-                                                      className="opacity-85 sm:opacity-0 sm:group-hover:opacity-100 p-1 rounded-lg hover:bg-rose-500/15 text-slate-500 hover:text-rose-500 transition-opacity cursor-pointer"
-                                                    >
-                                                      <Trash2 className="w-3 h-3" />
-                                                    </button>
-                                                    <button
-                                                      type="button"
-                                                      onClick={() => toggleTaskDone(task.id)}
-                                                      aria-label={task.done ? 'Đánh dấu chưa xong' : 'Đánh dấu hoàn thành'}
-                                                      className={`w-[18px] h-[18px] rounded-md border flex items-center justify-center shrink-0 apple-press cursor-pointer ml-0.5 ${task.done
-                                                          ? 'bg-emerald-500 border-emerald-400 text-white shadow-[0_0_8px_rgba(16,185,129,0.5)] animate-apple-pop'
-                                                          : 'border-slate-400/60 dark:border-white/30 bg-white/50 dark:bg-white/5 hover:border-indigo-500'
-                                                        }`}
-                                                    >
-                                                      {task.done && <Check className="w-3 h-3" />}
-                                                    </button>
-                                                  </div>
-                                                </div>
-
-                                                <p
-                                                  onClick={() => toggleTaskDone(task.id)}
-                                                  className={`text-[13.5px] font-semibold leading-snug break-words [overflow-wrap:anywhere] cursor-pointer ${task.done
-                                                      ? 'line-through text-slate-500 dark:text-slate-400'
-                                                      : 'text-slate-900 dark:text-white'
-                                                    } ${isDragging ? 'opacity-15 pointer-events-none' : ''}`}
-                                                >
-                                                  {task.title}
-                                                </p>
-
-                                                <div className={`flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-white/45 dark:border-white/10 min-w-0 ${isDragging ? 'opacity-15 pointer-events-none' : ''}`}>
-                                                  <div className="flex flex-wrap items-center gap-1 min-w-0">
-                                                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium bg-white/55 dark:bg-white/10 border border-white/60 dark:border-white/15 text-slate-600 dark:text-slate-300">
-                                                      <Calendar className="w-2.5 h-2.5 shrink-0" />
-                                                      {group.meta.short}
-                                                    </span>
-                                                    <span className="px-2 py-0.5 rounded-full text-[10px] font-medium bg-white/45 dark:bg-white/5 text-slate-600 dark:text-slate-300 max-w-full break-words [overflow-wrap:anywhere]">
-                                                      #{task.tag}
-                                                    </span>
-                                                    {linkedBlocks.length > 0 && (
-                                                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-indigo-500/15 text-indigo-700 dark:text-indigo-200 border border-indigo-400/25">
-                                                        <Clock className="w-2.5 h-2.5 shrink-0" />
-                                                        {linkedBlocks.map((b) => b.hour).join(', ')}
-                                                      </span>
-                                                    )}
-                                                  </div>
-                                                  {!task.done && (
-                                                    <button
-                                                      type="button"
-                                                      onClick={() => handleScheduleTask(task)}
-                                                      title="Đưa công việc lên lịch"
-                                                      className="flex items-center gap-1 px-2.5 py-1 rounded-xl bg-white/65 hover:bg-indigo-500 hover:text-white text-slate-700 dark:bg-white/10 dark:hover:bg-indigo-500 dark:text-slate-200 border border-white/75 dark:border-white/20 text-[10.5px] font-semibold apple-press cursor-pointer shrink-0 shadow-2xs"
-                                                    >
-                                                      <CalendarPlus className="w-3 h-3" />
-                                                      <span>Lên lịch</span>
-                                                    </button>
-                                                  )}
-                                                </div>
-                                              </div>
-                                            );
-                                          }
-
-                                          return (
-                                            <div
-                                              key={task.id}
-                                              {...dragHandlers}
-                                              className={`group flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-3 px-3.5 sm:px-4 py-3 rounded-2xl min-w-0 ${isDragging ? 'border-2' : GLASS_CARD
-                                                } ${task.done && !isDragging ? 'opacity-60' : ''} ${dragClasses}`}
-                                            >
-                                              {isDragging && (
-                                                <div className="pointer-events-none absolute inset-0 flex items-center justify-center rounded-2xl z-10">
-                                                  <span className="px-2.5 py-0.5 rounded-full bg-indigo-600/90 text-white text-[10.5px] font-semibold shadow-sm">
-                                                    Thả để đặt tại đây
-                                                  </span>
-                                                </div>
-                                              )}
-                                              <div className={`flex items-start gap-2 sm:gap-2.5 min-w-0 flex-1 ${isDragging ? 'opacity-15 pointer-events-none' : ''}`}>
-                                                <span
-                                                  data-task-drag-handle="true"
-                                                  title="Kéo thả để đổi thứ tự"
-                                                  className="touch-none mt-0.5 inline-flex items-center p-0.5 -ml-1 rounded-lg hover:bg-white/60 dark:hover:bg-white/15 text-slate-400 group-hover:text-indigo-600 dark:text-slate-500 dark:group-hover:text-indigo-300 cursor-grab active:cursor-grabbing shrink-0 transition-colors"
-                                                >
-                                                  <GripVertical className="w-3.5 h-3.5" />
-                                                </span>
-                                                <button
-                                                  onClick={() => toggleTaskDone(task.id)}
-                                                  className={`mt-0.5 w-[18px] h-[18px] rounded-md border flex items-center justify-center shrink-0 apple-press cursor-pointer ${task.done
-                                                    ? 'bg-emerald-500 border-emerald-400 text-white shadow-[0_0_8px_rgba(16,185,129,0.5)] animate-apple-pop'
-                                                    : 'border-slate-400/60 dark:border-white/30 bg-white/50 dark:bg-white/5 hover:border-indigo-500'
-                                                    }`}
-                                                >
-                                                  {task.done && <Check className="w-3 h-3" />}
-                                                </button>
-
-                                                <div className="min-w-0 flex-1">
-                                                  <p
-                                                    onClick={() => toggleTaskDone(task.id)}
-                                                    className={`text-[13px] font-medium leading-snug break-words [overflow-wrap:anywhere] cursor-pointer ${task.done
-                                                      ? 'line-through text-slate-500 dark:text-slate-400'
-                                                      : 'text-slate-900 dark:text-white'
-                                                      }`}
-                                                  >
-                                                    {task.title}
-                                                  </p>
-                                                  <div className="flex flex-wrap items-center gap-1.5 mt-1.5 min-w-0">
-                                                    <span
-                                                      className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${PRIORITY_STYLES[task.priority]
-                                                        }`}
-                                                    >
-                                                      {task.priority}
-                                                    </span>
-                                                    <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] font-medium bg-white/60 dark:bg-white/10 border border-white/60 dark:border-white/15 text-slate-700 dark:text-slate-200">
-                                                      <span className={`w-1.5 h-1.5 rounded-full ${proj.dotClass}`} />
-                                                      {proj.name}
-                                                    </span>
-                                                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium bg-white/55 dark:bg-white/10 border border-white/60 dark:border-white/15 text-slate-600 dark:text-slate-300">
-                                                      <Calendar className="w-2.5 h-2.5 shrink-0" />
-                                                      {group.meta.short}
-                                                    </span>
-                                                    <span className="px-2 py-0.5 rounded-full text-[10px] font-medium bg-white/45 dark:bg-white/5 text-slate-600 dark:text-slate-300 max-w-full break-words [overflow-wrap:anywhere]">
-                                                      #{task.tag}
-                                                    </span>
-                                                    {linkedBlocks.length > 0 && (
-                                                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-indigo-500/15 text-indigo-700 dark:text-indigo-200 border border-indigo-400/25">
-                                                        <Clock className="w-2.5 h-2.5 shrink-0" />
-                                                        {linkedBlocks.map((b) => b.hour).join(', ')}
-                                                      </span>
-                                                    )}
-                                                  </div>
-                                                </div>
-                                              </div>
-
-                                              <div className={`flex items-center justify-end sm:justify-start gap-1.5 shrink-0 ${isDragging ? 'opacity-15 pointer-events-none' : ''}`}>
-                                                {!task.done && (
-                                                  <button
-                                                    onClick={() => handleScheduleTask(task)}
-                                                    title="Đưa công việc lên lịch"
-                                                    className="flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl backdrop-blur-md bg-white/65 hover:bg-indigo-500 hover:text-white text-slate-700 dark:bg-white/10 dark:hover:bg-indigo-500 dark:text-slate-200 border border-white/75 dark:border-white/20 text-[11px] font-semibold apple-press cursor-pointer shadow-2xs"
-                                                  >
-                                                    <CalendarPlus className="w-3.5 h-3.5" />
-                                                    <span>Đưa lên lịch</span>
-                                                  </button>
-                                                )}
-                                                <button
-                                                  onClick={() => openEditTaskModal(task)}
-                                                  title="Chỉnh sửa công việc"
-                                                  className="p-1.5 rounded-xl bg-white/55 hover:bg-white/90 dark:bg-white/10 dark:hover:bg-white/20 border border-white/70 dark:border-white/15 text-slate-600 hover:text-indigo-600 dark:text-slate-300 dark:hover:text-white apple-press cursor-pointer"
-                                                >
-                                                  <Pencil className="w-3.5 h-3.5" />
-                                                </button>
-                                                <button
-                                                  onClick={() => handleDeleteTask(task.id)}
-                                                  title="Xóa công việc"
-                                                  className="p-1.5 rounded-xl bg-white/55 hover:bg-rose-500/15 dark:bg-white/10 dark:hover:bg-rose-500/20 border border-white/70 dark:border-white/15 text-slate-500 hover:text-rose-600 dark:text-slate-300 dark:hover:text-rose-400 apple-press cursor-pointer"
-                                                >
-                                                  <Trash2 className="w-3.5 h-3.5" />
-                                                </button>
-                                              </div>
-                                            </div>
-                                          );
-                                        })}
-                                      </div>
-                                    </div>
-                                  );
-                                })}
-                              </div>
-                            )}
-                          </section>
+                                }`}
+                            >
+                              {prio}
+                            </button>
+                          ))}
                         </div>
-              )}
+                      </div>
 
-                        {/* NOTES VIEW — APPLE NOTES LIQUID GLASS MASTER-DETAIL (SYNCED PC & MOBILE) */}
-                        {activeTab === 'notes' && (
-                          <div className="h-full flex flex-col md:flex-row rounded-2xl overflow-hidden liquid-card border border-white/60 dark:border-white/15 shadow-[inset_0_1px_1px_rgba(255,255,255,0.65),0_12px_36px_rgba(15,23,42,0.06)] min-h-[500px]">
-                            {/* MASTER PANE: DANH SÁCH GHI CHÚ */}
-                            <div
-                              style={isTabletMd ? { width: `${notesListWidth}px` } : undefined}
-                              className={`${mobileNoteView === 'editor' ? 'hidden md:flex' : 'flex animate-apple-tab'
-                                } w-full shrink-0 p-3.5 flex-col gap-3 overflow-y-auto liquid-scroll bg-white/25 dark:bg-white/[0.03]`}
-                            >
-                              {/* Search + New Note Header */}
-                              <div className="flex items-center gap-2">
-                                <div className="flex-1 flex items-center gap-2 px-3 py-2 rounded-full bg-white/60 dark:bg-white/10 border border-white/70 dark:border-white/15 shadow-[inset_0_1px_1px_rgba(255,255,255,0.6)]">
-                                  <Search className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400 shrink-0" />
-                                  <input
-                                    type="text"
-                                    value={noteSearchQuery}
-                                    onChange={(e) => setNoteSearchQuery(e.target.value)}
-                                    placeholder="Tìm ghi chú..."
-                                    className="w-full min-w-0 bg-transparent text-xs text-slate-800 dark:text-white placeholder:text-slate-500 dark:placeholder:text-slate-400 focus:outline-none"
-                                  />
-                                  {noteSearchQuery && (
-                                    <button
-                                      onClick={() => setNoteSearchQuery('')}
-                                      className="text-slate-400 hover:text-slate-600 cursor-pointer"
-                                    >
-                                      <X className="w-3 h-3" />
-                                    </button>
-                                  )}
-                                </div>
-                                <button
-                                  onClick={handleCreateNote}
-                                  title="Tạo ghi chú mới"
-                                  className="h-9 px-3.5 rounded-full bg-indigo-600/90 hover:bg-indigo-600 text-white text-xs font-semibold flex items-center gap-1.5 shrink-0 apple-press cursor-pointer shadow-[inset_0_1px_1px_rgba(255,255,255,0.45),0_4px_12px_rgba(79,70,229,0.28)]"
-                                >
-                                  <Plus className="w-3.5 h-3.5" />
-                                  <span>Mới</span>
-                                </button>
-                              </div>
-
-                              {/* Notes Count & Hint */}
-                              <div className="flex items-center justify-between px-1 text-[10px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                                <span>{filteredNotes.length} ghi chú</span>
-                                <span className="md:hidden text-indigo-600 dark:text-indigo-300 normal-case font-medium">
-                                  Chạm để mở
-                                </span>
-                              </div>
-
-                              {/* Notes Cards */}
-                              {filteredNotes.length === 0 ? (
-                                <div className="rounded-2xl border border-dashed border-white/60 dark:border-white/15 p-6 text-center text-xs text-slate-500 dark:text-slate-400">
-                                  Không tìm thấy ghi chú phù hợp.
-                                </div>
-                              ) : (
-                                <div className="flex flex-col gap-2">
-                                  {filteredNotes.map((note) => {
-                                    const isSelected = note.id === activeNote?.id;
-                                    const linkedCount = note.linkedTaskIds?.length || 0;
-                                    return (
-                                      <div
-                                        key={note.clientKey || note.id}
-                                        onClick={() => {
-                                          if (activeNote?.id && activeNote.id !== note.id) {
-                                            flushPendingNoteSync(activeNote.id);
-                                          }
-                                          setActiveNoteId(note.id);
-                                          setMobileNoteView('editor');
-                                          setLinkPickerOpen(false);
-                                        }}
-                                        className={`group relative text-left p-3.5 rounded-2xl border min-w-0 w-full apple-press cursor-pointer ${isSelected
-                                          ? 'bg-white/80 dark:bg-white/15 border-white/90 dark:border-white/30 shadow-[inset_0_1px_1px_rgba(255,255,255,0.85),0_6px_20px_rgba(79,70,229,0.10)]'
-                                          : 'bg-white/40 dark:bg-white/5 border-white/50 dark:border-white/10 hover:bg-white/65 dark:hover:bg-white/10'
-                                          }`}
-                                      >
-                                        <div className="flex items-start justify-between gap-2 min-w-0">
-                                          <div className="text-[13px] font-semibold text-slate-900 dark:text-white break-words [overflow-wrap:anywhere] line-clamp-2 flex-1 min-w-0">
-                                            {note.title || 'Chưa có tiêu đề'}
-                                          </div>
-                                          {note.pinned && (
-                                            <Pin className="w-3.5 h-3.5 text-amber-500 fill-amber-400/70 shrink-0 mt-0.5" />
-                                          )}
-                                        </div>
-
-                                        <p className="text-[11px] text-slate-600 dark:text-slate-300 line-clamp-2 break-words [overflow-wrap:anywhere] mt-1 leading-relaxed">
-                                          {note.content}
-                                        </p>
-
-                                        <div className="flex flex-wrap items-center justify-between gap-2 mt-2.5 min-w-0">
-                                          <div className="flex flex-wrap items-center gap-1.5 min-w-0">
-                                            <span className="px-2 py-0.5 rounded-full bg-indigo-500/12 dark:bg-indigo-400/20 text-indigo-700 dark:text-indigo-300 text-[10px] font-semibold max-w-full break-words [overflow-wrap:anywhere]">
-                                              {note.tags[0] || '#ghichu'}
-                                            </span>
-                                            {linkedCount > 0 && (
-                                              <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-white/70 dark:bg-white/10 text-[10px] font-medium text-slate-600 dark:text-slate-300">
-                                                <Link2 className="w-2.5 h-2.5 text-indigo-500" />
-                                                {linkedCount}
-                                              </span>
-                                            )}
-                                          </div>
-                                          <span className="text-[10px] text-slate-500 dark:text-slate-400 shrink-0">
-                                            {note.updatedAt}
-                                          </span>
-                                        </div>
-                                      </div>
-                                    );
-                                  })}
-                                </div>
-                              )}
-                            </div>
-
-                            {/* THANH KÉO THẢ ĐỘ RỘNG DANH SÁCH GHI CHÚ ↔ TRÌNH SOẠN THẢO */}
-                            <div
-                              role="separator"
-                              aria-orientation="vertical"
-                              title="Kéo thả để chỉnh độ rộng danh sách ghi chú (nhấn đúp để đặt lại)"
-                              onPointerDown={(e) => startResize('notes', e)}
-                              onDoubleClick={() => resetPanelWidth('notes')}
-                              className="hidden md:flex w-2.5 shrink-0 items-center justify-center cursor-col-resize group select-none border-x border-white/45 dark:border-white/10 bg-white/15 dark:bg-white/[0.02]"
-                            >
-                              <span
-                                className={`w-1 rounded-full transition-all duration-200 ${resizingPanel === 'notes'
-                                  ? 'h-16 bg-indigo-500 shadow-[0_0_8px_rgba(99,102,241,0.7)]'
-                                  : 'h-8 bg-slate-400/35 dark:bg-white/20 group-hover:h-14 group-hover:bg-indigo-500/80'
+                      {groupedTasksByDate.length === 0 ? (
+                        <div className="rounded-2xl border border-dashed border-white/70 dark:border-white/20 bg-white/30 dark:bg-white/5 p-8 text-center text-xs text-slate-500 dark:text-slate-400">
+                          Không có công việc nào khớp bộ lọc hiện tại.
+                        </div>
+                      ) : (
+                        <div className="flex flex-col gap-4">
+                          {groupedTasksByDate.map((group) => {
+                            const isActiveDay = group.dateKey === selectedDate;
+                            const dayBlocks = scheduleByDate[group.dateKey] || [];
+                            const isGroupDropTarget = dropTargetDateKey === group.dateKey;
+                            return (
+                              <div
+                                key={group.dateKey}
+                                ref={registerDateGroupEl(group.dateKey)}
+                                className={`flex flex-col gap-2 rounded-2xl transition-all duration-200 ${isGroupDropTarget
+                                  ? 'ring-2 ring-indigo-500/55 bg-indigo-500/[0.06] p-2 -m-2'
+                                  : ''
                                   }`}
-                              />
-                            </div>
-
-                            {/* DETAIL PANE: TRÌNH SOẠN THẢO KÍNH LỎNG */}
-                            {activeNote ? (
-                              <div
-                                key={activeNote.clientKey || activeNote.id}
-                                className={`${mobileNoteView === 'list' ? 'hidden md:flex' : 'flex animate-apple-tab'
-                                  } flex-1 min-w-0 p-4 sm:p-6 flex-col gap-4 overflow-y-auto liquid-scroll`}
                               >
-                                {/* Apple Notes Top Action Toolbar */}
-                                <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-white/45 dark:border-white/10">
-                                  <div className="flex items-center gap-1.5">
-                                    <button
-                                      onClick={() => setMobileNoteView('list')}
-                                      className="md:hidden inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-white/65 dark:bg-white/10 border border-white/70 dark:border-white/15 text-xs font-semibold text-indigo-600 dark:text-indigo-300 apple-press cursor-pointer"
-                                    >
-                                      <ChevronLeft className="w-3.5 h-3.5" />
-                                      Ghi chú
-                                    </button>
-
-                                    <button
-                                      onClick={() => togglePinNote(activeNote.id)}
-                                      title={activeNote.pinned ? 'Bỏ ghim' : 'Ghim lên đầu'}
-                                      className={`p-1.5 sm:px-2.5 sm:py-1.5 rounded-full border text-[11px] font-semibold flex items-center gap-1 apple-press cursor-pointer ${activeNote.pinned
-                                        ? 'bg-amber-400/20 border-amber-300/70 text-amber-700 dark:text-amber-300'
-                                        : 'bg-white/55 hover:bg-white/80 dark:bg-white/10 dark:hover:bg-white/15 border-white/65 dark:border-white/15 text-slate-600 dark:text-slate-300'
-                                        }`}
-                                    >
-                                      <Pin className="w-3.5 h-3.5" />
-                                      <span className="hidden sm:inline">{activeNote.pinned ? 'Đã ghim' : 'Ghim'}</span>
-                                    </button>
-
-                                    <div className="hidden sm:flex items-center gap-1 pl-1">
-                                      <button
-                                        type="button"
-                                        onClick={() => appendNoteSnippet('## Tiêu đề mục\n')}
-                                        title="Chèn tiêu đề"
-                                        className="px-2 py-1 rounded-full bg-white/45 hover:bg-white/75 dark:bg-white/5 dark:hover:bg-white/15 border border-white/60 dark:border-white/10 text-[11px] font-medium text-slate-600 dark:text-slate-300 flex items-center gap-1 apple-press cursor-pointer"
-                                      >
-                                        <Heading2 className="w-3 h-3" />
-                                        Mục
-                                      </button>
-                                      <button
-                                        type="button"
-                                        onClick={() => appendNoteSnippet('☐ Việc cần làm mới')}
-                                        title="Chèn checklist"
-                                        className="px-2 py-1 rounded-full bg-white/45 hover:bg-white/75 dark:bg-white/5 dark:hover:bg-white/15 border border-white/60 dark:border-white/10 text-[11px] font-medium text-slate-600 dark:text-slate-300 flex items-center gap-1 apple-press cursor-pointer"
-                                      >
-                                        <ListChecks className="w-3 h-3" />
-                                        Checklist
-                                      </button>
-                                    </div>
-                                  </div>
-
-                                  <div className="flex items-center gap-2">
-                                    <span className="text-[11px] text-slate-500 dark:text-slate-400 font-medium">
-                                      {activeNoteWordCount} từ
-                                    </span>
-                                    {noteSaveStatus === 'saving' ? (
-                                      <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-amber-600 dark:text-amber-300">
-                                        <span className="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse" />
-                                        Đang lưu...
-                                      </span>
-                                    ) : noteSaveStatus === 'error' ? (
-                                      <button
-                                        type="button"
-                                        onClick={() => flushPendingNoteSync(activeNote.id)}
-                                        className="inline-flex items-center gap-1 text-[11px] font-semibold text-rose-600 dark:text-rose-400 hover:underline cursor-pointer"
-                                        title="Bấm để đồng bộ lại"
-                                      >
-                                        <span className="w-1.5 h-1.5 rounded-full bg-rose-500" />
-                                        Thử lưu lại
-                                      </button>
-                                    ) : (
-                                      <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">
-                                        <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-                                        Đã lưu
-                                      </span>
+                                {/* Mốc ngày nhận biết nhanh ngày nào có công việc nào */}
+                                <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+                                  <button
+                                    type="button"
+                                    onClick={() => setSelectedDate(group.dateKey)}
+                                    title="Chuyển lịch trình sang ngày này"
+                                    className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full border text-[11.5px] font-bold transition-all cursor-pointer ${isActiveDay
+                                      ? 'bg-indigo-600/15 border-indigo-400/50 text-indigo-800 dark:text-indigo-200'
+                                      : 'bg-white/55 hover:bg-white/80 dark:bg-white/10 dark:hover:bg-white/15 border-white/70 dark:border-white/15 text-slate-700 dark:text-slate-200'
+                                      }`}
+                                  >
+                                    <Calendar className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-300 shrink-0" />
+                                    <span>{group.meta.title}</span>
+                                    {isActiveDay && (
+                                      <span className="w-1.5 h-1.5 rounded-full bg-indigo-500 ml-0.5" />
                                     )}
-                                    <button
-                                      onClick={() => deleteNote(activeNote.id)}
-                                      title="Xóa ghi chú"
-                                      className="p-1.5 rounded-full hover:bg-rose-500/15 text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 apple-press cursor-pointer"
-                                    >
-                                      <Trash2 className="w-3.5 h-3.5" />
-                                    </button>
-                                  </div>
-                                </div>
-
-                                {/* Title & Tags */}
-                                <div className="flex flex-col gap-2.5">
-                                  <input
-                                    type="text"
-                                    value={noteTitleDraft}
-                                    onCompositionStart={() => {
-                                      noteTitleComposingRef.current = true;
-                                    }}
-                                    onCompositionEnd={(e) => {
-                                      noteTitleComposingRef.current = false;
-                                      const nextVal = e.target.value;
-                                      setNoteTitleDraft(nextVal);
-                                      updateActiveNote({ title: nextVal });
-                                    }}
-                                    onChange={(e) => {
-                                      const nextVal = e.target.value;
-                                      setNoteTitleDraft(nextVal);
-                                      if (!noteTitleComposingRef.current) {
-                                        updateActiveNote({ title: nextVal });
-                                      }
-                                    }}
-                                    onBlur={() => {
-                                      if (!noteTitleComposingRef.current && noteTitleDraft !== activeNote.title) {
-                                        updateActiveNote({ title: noteTitleDraft });
-                                      }
-                                      flushPendingNoteSync(activeNote.id);
-                                    }}
-                                    className="text-xl sm:text-2xl font-bold tracking-tight text-slate-900 dark:text-white bg-transparent focus:outline-none"
-                                    placeholder="Tiêu đề ghi chú..."
-                                  />
-
-                                  <div className="flex flex-wrap items-center gap-1.5">
-                                    <span className="text-[11px] text-slate-500 dark:text-slate-400 mr-1">
-                                      {activeNote.updatedAt} ·
-                                    </span>
-                                    {activeNote.tags.map((tag) => (
-                                      <span
-                                        key={tag}
-                                        className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-indigo-500/15 dark:bg-indigo-400/20 border border-indigo-300/60 dark:border-indigo-400/30 text-indigo-800 dark:text-indigo-200 text-[11px] font-semibold"
-                                      >
-                                        {tag}
-                                        <button
-                                          onClick={() =>
-                                            updateActiveNote({
-                                              tags: activeNote.tags.filter((t) => t !== tag),
-                                            })
-                                          }
-                                          className="hover:text-rose-500 cursor-pointer"
-                                        >
-                                          <X className="w-2.5 h-2.5" />
-                                        </button>
-                                      </span>
-                                    ))}
-                                    <form onSubmit={handleAddNoteTag} className="inline-flex items-center">
-                                      <input
-                                        type="text"
-                                        value={newTagInput}
-                                        onChange={(e) => setNewTagInput(e.target.value)}
-                                        placeholder="+ tag"
-                                        className="w-16 focus:w-24 transition-all text-[11px] px-2.5 py-0.5 rounded-full bg-white/55 dark:bg-white/10 border border-white/60 dark:border-white/15 text-slate-800 dark:text-white placeholder:text-slate-500 focus:outline-none"
-                                      />
-                                    </form>
-                                  </div>
-                                </div>
-
-                                {/* Linked Tasks Liquid Glass Bar */}
-                                <div className="relative rounded-2xl bg-white/45 dark:bg-white/5 border border-white/60 dark:border-white/15 p-3 flex flex-col gap-2">
-                                  <div className="flex items-center justify-between gap-2">
-                                    <span className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-slate-600 dark:text-slate-300">
-                                      <Link2 className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-300" />
-                                      Công việc liên kết ({activeNote.linkedTaskIds.length})
-                                    </span>
-                                    <button
-                                      type="button"
-                                      onClick={() => setLinkPickerOpen((o) => !o)}
-                                      className="px-2.5 py-1 rounded-full bg-white/70 hover:bg-white dark:bg-white/10 dark:hover:bg-white/20 border border-white/75 dark:border-white/20 text-[11px] font-semibold text-indigo-700 dark:text-indigo-300 flex items-center gap-1 apple-press cursor-pointer"
-                                    >
-                                      <Plus className="w-3 h-3" />
-                                      Gắn Task
-                                    </button>
-                                  </div>
-
-                                  <div
-                                    className={`apple-collapse ${linkPickerOpen ? 'mt-0' : '-mt-2'}`}
-                                    data-open={linkPickerOpen ? 'true' : 'false'}
-                                    aria-hidden={!linkPickerOpen}
-                                  >
-                                    <div className="apple-collapse-inner">
-                                      <div className="rounded-xl bg-white/80 dark:bg-slate-900/80 backdrop-blur-xl border border-white/75 dark:border-white/20 p-2 flex flex-col gap-1 max-h-48 overflow-y-auto liquid-scroll">
-                                        {tasks.filter((t) => !activeNote.linkedTaskIds.includes(t.id)).length === 0 ? (
-                                          <p className="text-[11px] text-slate-500 px-2 py-1">
-                                            Tất cả công việc đã được gắn vào ghi chú này.
-                                          </p>
-                                        ) : (
-                                          tasks
-                                            .filter((t) => !activeNote.linkedTaskIds.includes(t.id))
-                                            .slice()
-                                            .sort((a, b) =>
-                                              (a.date || systemTodayKey).localeCompare(b.date || systemTodayKey)
-                                            )
-                                            .map((t) => {
-                                              const taskDateKey = t.date || systemTodayKey;
-                                              const milestone = formatTaskDateMilestone(
-                                                taskDateKey,
-                                                systemTodayKey
-                                              );
-                                              const isTodayTask = taskDateKey === systemTodayKey;
-                                              return (
-                                                <button
-                                                  key={t.id}
-                                                  type="button"
-                                                  onClick={() => {
-                                                    toggleNoteLinkedTask(t.id);
-                                                    setLinkPickerOpen(false);
-                                                  }}
-                                                  className="text-left px-2.5 py-1.5 rounded-lg hover:bg-indigo-500/15 text-[11px] font-medium flex items-center justify-between gap-2 cursor-pointer"
-                                                >
-                                                  <span
-                                                    className={`truncate min-w-0 flex-1 ${t.done ? 'line-through text-slate-400' : ''
-                                                      }`}
-                                                  >
-                                                    {t.title}
-                                                  </span>
-                                                  <span className="flex items-center gap-1.5 shrink-0">
-                                                    <span
-                                                      className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-semibold ${isTodayTask
-                                                          ? 'bg-indigo-500/15 text-indigo-700 dark:text-indigo-200'
-                                                          : 'bg-slate-900/[0.06] dark:bg-white/10 text-slate-600 dark:text-slate-300'
-                                                        }`}
-                                                    >
-                                                      <Calendar className="w-2.5 h-2.5" />
-                                                      {milestone.short}
-                                                      {t.scheduledHour ? ` · ${t.scheduledHour}` : ''}
-                                                    </span>
-                                                    <span className="text-[10px] text-slate-400">
-                                                      {projectMap[t.projectId]?.name}
-                                                    </span>
-                                                  </span>
-                                                </button>
-                                              );
-                                            })
-                                        )}
-                                      </div>
-                                    </div>
-                                  </div>
-
-                                  {activeNote.linkedTaskIds.length > 0 && (
-                                    <div className="flex flex-wrap gap-1.5">
-                                      {activeNote.linkedTaskIds.map((tid) => {
-                                        const t = tasks.find((item) => item.id === tid);
-                                        if (!t) return null;
-                                        const taskDateKey = t.date || systemTodayKey;
-                                        const milestone = formatTaskDateMilestone(
-                                          taskDateKey,
-                                          systemTodayKey
-                                        );
-                                        return (
-                                          <div
-                                            key={tid}
-                                            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white/70 dark:bg-white/10 border border-white/75 dark:border-white/20 text-[11px] font-medium shadow-2xs max-w-full"
-                                          >
-                                            <button
-                                              type="button"
-                                              onClick={() => toggleTaskDone(t.id)}
-                                              className="cursor-pointer apple-press shrink-0"
-                                            >
-                                              <CheckCircle2
-                                                className={`w-3.5 h-3.5 ${t.done
-                                                    ? 'text-emerald-500 animate-apple-pop'
-                                                    : 'text-indigo-500 dark:text-indigo-300'
-                                                  }`}
-                                              />
-                                            </button>
-                                            <span
-                                              className={`truncate ${t.done ? 'line-through text-slate-400' : ''
-                                                }`}
-                                            >
-                                              {t.title}
-                                            </span>
-                                            <span className="px-1.5 py-0.5 rounded-full bg-indigo-500/10 dark:bg-white/10 text-[9.5px] font-semibold text-indigo-700 dark:text-indigo-200 shrink-0">
-                                              {milestone.short}
-                                              {t.scheduledHour ? ` · ${t.scheduledHour}` : ''}
-                                            </span>
-                                            <button
-                                              type="button"
-                                              onClick={() => toggleNoteLinkedTask(tid)}
-                                              className="text-slate-400 hover:text-rose-500 cursor-pointer shrink-0"
-                                            >
-                                              <X className="w-3 h-3" />
-                                            </button>
-                                          </div>
-                                        );
-                                      })}
-                                    </div>
-                                  )}
-                                </div>
-
-                                {/* Spacious Writing Canvas */}
-                                <textarea
-                                  ref={noteTextareaRef}
-                                  value={noteContentDraft}
-                                  onCompositionStart={() => {
-                                    noteContentComposingRef.current = true;
-                                  }}
-                                  onCompositionEnd={(e) => {
-                                    noteContentComposingRef.current = false;
-                                    const nextVal = e.target.value;
-                                    setNoteContentDraft(nextVal);
-                                    updateActiveNote({ content: nextVal });
-                                  }}
-                                  onChange={(e) => {
-                                    const nextVal = e.target.value;
-                                    setNoteContentDraft(nextVal);
-                                    if (!noteContentComposingRef.current) {
-                                      updateActiveNote({ content: nextVal });
-                                    }
-                                  }}
-                                  onBlur={() => {
-                                    if (!noteContentComposingRef.current && noteContentDraft !== activeNote.content) {
-                                      updateActiveNote({ content: noteContentDraft });
-                                    }
-                                    flushPendingNoteSync(activeNote.id);
-                                  }}
-                                  className="flex-1 min-h-[260px] w-full resize-none bg-transparent text-[13.5px] leading-relaxed text-slate-800 dark:text-slate-200 placeholder:text-slate-400 focus:outline-none"
-                                  placeholder="Viết ý tưởng, nhật ký hoặc ghi chú cuộc họp tại đây..."
-                                />
-                              </div>
-                            ) : (
-                              <div
-                                className={`${mobileNoteView === 'list' ? 'hidden md:flex' : 'flex'
-                                  } flex-1 min-w-0 p-6 flex-col items-center justify-center text-center gap-3 text-slate-500 dark:text-slate-400`}
-                              >
-                                <FileText className="w-8 h-8 opacity-60" />
-                                <p className="text-xs font-medium">Chưa có ghi chú nào trong tài khoản này.</p>
-                                <button
-                                  type="button"
-                                  onClick={handleCreateNote}
-                                  className="px-4 py-2 rounded-full bg-[#0071E3] text-white text-xs font-semibold cursor-pointer apple-press"
-                                >
-                                  + Tạo ghi chú đầu tiên
-                                </button>
-                              </div>
-                            )}
-                          </div>
-                        )}
-
-                        {/* CALENDAR OVERVIEW — DẠNG LỊCH THÁNG TRỰC QUAN */}
-                        {activeTab === 'calendar' && (
-                          <div className="flex flex-col gap-4 w-full">
-                            <div className={`rounded-2xl p-4 sm:p-5 flex flex-wrap items-center justify-between gap-3 ${GLASS_CARD}`}>
-                              <div className="flex flex-wrap items-center gap-2.5">
-                                <div className="flex items-center gap-1 rounded-full bg-white/60 dark:bg-white/10 border border-white/75 dark:border-white/15 p-1">
-                                  <button
-                                    type="button"
-                                    onClick={() => setCalendarMonth((m) => shiftMonthKey(m, -1))}
-                                    title="Tháng trước"
-                                    className="w-7 h-7 rounded-full hover:bg-white dark:hover:bg-white/20 flex items-center justify-center text-slate-700 dark:text-slate-200 cursor-pointer"
-                                  >
-                                    <ChevronLeft className="w-4 h-4" />
                                   </button>
-                                  <span className="px-2.5 text-xs sm:text-sm font-bold text-slate-900 dark:text-white min-w-[116px] text-center">
-                                    {formatMonthTitleVi(calendarMonth)}
+                                  <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                                    {group.items.filter((i) => !i.done).length}/{group.items.length} việc
                                   </span>
-                                  <button
-                                    type="button"
-                                    onClick={() => setCalendarMonth((m) => shiftMonthKey(m, 1))}
-                                    title="Tháng sau"
-                                    className="w-7 h-7 rounded-full hover:bg-white dark:hover:bg-white/20 flex items-center justify-center text-slate-700 dark:text-slate-200 cursor-pointer"
-                                  >
-                                    <ChevronRight className="w-4 h-4" />
-                                  </button>
                                 </div>
-                                {(selectedDate !== systemTodayKey || calendarMonth !== systemTodayKey.slice(0, 7)) && (
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      setSelectedDate(systemTodayKey);
-                                      setCalendarMonth(systemTodayKey.slice(0, 7));
-                                    }}
-                                    className="px-3 py-1.5 rounded-full bg-white/65 hover:bg-white dark:bg-white/10 dark:hover:bg-white/20 border border-white/75 dark:border-white/20 text-[11px] font-semibold text-indigo-700 dark:text-indigo-300 cursor-pointer"
-                                  >
-                                    Hôm nay
-                                  </button>
-                                )}
-                              </div>
 
-                              <div className="flex items-center gap-2">
-                                <button
-                                  type="button"
-                                  onClick={() => openNewScheduleModal()}
-                                  className="px-4 py-2 rounded-full bg-[#0071E3] hover:bg-[#0077ED] text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer shrink-0 shadow-sm apple-press"
+                                <div
+                                  className={
+                                    taskViewMode === 'cards'
+                                      ? 'grid grid-cols-1 sm:grid-cols-[repeat(auto-fill,minmax(250px,1fr))] gap-3'
+                                      : 'flex flex-col gap-2.5'
+                                  }
                                 >
-                                  <Plus className="w-3.5 h-3.5" />
-                                  Thêm khung giờ
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => handleSwitchTab('today')}
-                                  className="px-4 py-2 rounded-full bg-white/70 hover:bg-white dark:bg-white/10 dark:hover:bg-white/20 border border-white/75 dark:border-white/20 text-xs font-semibold flex items-center gap-1.5 cursor-pointer shrink-0"
-                                >
-                                  Tổng quan
-                                  <ArrowRight className="w-3.5 h-3.5" />
-                                </button>
-                              </div>
-                            </div>
-
-                            {/* Lưới lịch 7 cột (Thứ 2 - Chủ Nhật) */}
-                            <div className={`rounded-2xl p-3 sm:p-4 overflow-x-auto liquid-scroll ${GLASS_CARD}`}>
-                              <div className="min-w-[600px]">
-                                <div className="grid grid-cols-7 gap-1.5 mb-2">
-                                  {['T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'CN'].map((dow) => (
-                                    <div
-                                      key={dow}
-                                      className="text-center text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 py-1"
-                                    >
-                                      {dow}
-                                    </div>
-                                  ))}
-                                </div>
-                                <div className="grid grid-cols-7 gap-1.5">
-                                  {monthGridCells.map((cell) => {
-                                    const dayBlocks = [...(scheduleByDate[cell.dateKey] || [])].sort((a, b) =>
-                                      String(a.hour || '').localeCompare(String(b.hour || ''))
+                                  {group.items.map((task) => {
+                                    const proj = projectMap[task.projectId] || PROJECTS[1];
+                                    const realTaskId = tempToRealTaskIdRef.current[task.id] || task.id;
+                                    const linkedBlocks = dayBlocks.filter(
+                                      (b) => b.taskId && (b.taskId === task.id || b.taskId === realTaskId)
                                     );
-                                    const dayTasksCount = (tasksByDateMap[cell.dateKey] || []).length;
-                                    const isTodayCell = cell.dateKey === systemTodayKey;
-                                    const isSelectedCell = cell.dateKey === selectedDate;
-                                    return (
-                                      <div
-                                        key={cell.dateKey}
-                                        onClick={() => setSelectedDate(cell.dateKey)}
-                                        className={`min-h-[96px] rounded-xl p-1.5 border flex flex-col gap-1 cursor-pointer transition-all ${isSelectedCell
-                                          ? 'bg-indigo-500/15 dark:bg-indigo-500/20 border-indigo-400 shadow-xs'
-                                          : isTodayCell
-                                            ? 'bg-white/75 dark:bg-white/15 border-emerald-400/70'
-                                            : cell.inCurrentMonth
-                                              ? 'bg-white/45 hover:bg-white/75 dark:bg-white/[0.04] dark:hover:bg-white/10 border-white/60 dark:border-white/10'
-                                              : 'bg-white/20 dark:bg-white/[0.01] border-white/30 dark:border-white/5 opacity-50'
-                                          }`}
-                                      >
-                                        <div className="flex items-center justify-between gap-1">
-                                          <span
-                                            className={`w-6 h-6 rounded-full text-[11px] font-bold flex items-center justify-center ${isTodayCell
-                                              ? 'bg-[#0071E3] text-white'
-                                              : isSelectedCell
-                                                ? 'text-indigo-700 dark:text-indigo-200'
-                                                : 'text-slate-700 dark:text-slate-200'
-                                              }`}
-                                          >
-                                            {cell.dayNumber}
-                                          </span>
-                                          {dayTasksCount > 0 && (
-                                            <span className="px-1.5 py-0.5 rounded-full bg-white/70 dark:bg-white/15 text-[9.5px] font-semibold text-slate-600 dark:text-slate-300">
-                                              {dayTasksCount}v
-                                            </span>
-                                          )}
-                                        </div>
+                                    const {
+                                      isDragging,
+                                      dragClasses,
+                                      ...dragHandlers
+                                    } = getTaskDragProps(task, taskViewMode === 'cards');
 
-                                        <div className="flex flex-col gap-1 min-w-0">
-                                          {dayBlocks.slice(0, 3).map((b) => {
-                                            const proj = projectMap[b.projectId] || PROJECTS[1];
-                                            const linkedTask = findLinkedTaskForBlock(b);
-                                            const isBlockDone = Boolean(linkedTask?.done);
-                                            return (
-                                              <button
-                                                type="button"
-                                                key={b.id}
-                                                onClick={(e) => {
-                                                  e.stopPropagation();
-                                                  setSelectedDate(cell.dateKey);
-                                                  openEditScheduleModal(b);
-                                                }}
-                                                className={`w-full text-left px-1.5 py-0.5 rounded-md text-[10px] font-semibold truncate cursor-pointer transition-colors ${isBlockDone
-                                                    ? 'bg-emerald-500/15 dark:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 border border-emerald-400/40 line-through opacity-75'
-                                                    : proj.badgeClass
-                                                  }`}
-                                                title={`${b.hour} · ${b.title}${isBlockDone ? ' (Đã xong)' : ''}`}
-                                              >
-                                                {b.hour} {b.title}
-                                              </button>
-                                            );
-                                          })}
-                                          {dayBlocks.length > 3 && (
-                                            <span className="text-[9.5px] font-semibold text-indigo-700 dark:text-indigo-300 px-1">
-                                              +{dayBlocks.length - 3} lịch khác
-                                            </span>
-                                          )}
-                                        </div>
-                                      </div>
-                                    );
-                                  })}
-                                </div>
-                              </div>
-                            </div>
-
-                            <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3.5">
-                              {PROJECTS.map((p) => {
-                                const count = currentScheduleBlocks.filter(
-                                  (b) => b.projectId === p.id
-                                ).length;
-                                return (
-                                  <div key={p.id} className={`rounded-2xl p-4 min-w-0 ${GLASS_CARD}`}>
-                                    <div className="flex items-center gap-2 text-xs font-semibold text-slate-700 dark:text-slate-200">
-                                      <span className={`w-2.5 h-2.5 rounded-full ${p.dotClass}`} />
-                                      {p.name}
-                                    </div>
-                                    <div className="text-2xl font-bold mt-2">{count} khối giờ</div>
-                                  </div>
-                                );
-                              })}
-                            </div>
-                          </div>
-                        )}
-                      </div>
-                    </div>
-                  </main>
-
-                  {/* THANH KÉO THẢ ĐỘ RỘNG KHU VỰC CHÍNH ↔ LỊCH TRÌNH */}
-                  <div
-                    role="separator"
-                    aria-orientation="vertical"
-                    title="Kéo thả để chỉnh độ rộng Lịch trình (nhấn đúp để đặt lại)"
-                    onPointerDown={(e) => startResize('schedule', e)}
-                    onDoubleClick={() => resetPanelWidth('schedule')}
-                    className="hidden lg:flex w-3 shrink-0 items-center justify-center cursor-col-resize group select-none z-20"
-                  >
-                    <span
-                      className={`w-1 rounded-full transition-all duration-200 ${resizingPanel === 'schedule'
-                        ? 'h-20 bg-indigo-500 shadow-[0_0_10px_rgba(99,102,241,0.75)]'
-                        : 'h-10 bg-slate-400/35 dark:bg-white/20 group-hover:h-16 group-hover:bg-indigo-500/80'
-                        }`}
-                    />
-                  </div>
-
-                  {/* CỘT 3: LỊCH TRÌNH (THU GỌN ĐƯỢC) & TIỆN ÍCH (WIDGETS) */}
-                  <aside
-                    key={isDesktopLg ? 'sched-desktop' : `sched-${activeTab === 'calendar' ? 'cal' : 'day'}`}
-                    style={isDesktopLg ? { width: `${scheduleWidth}px` } : undefined}
-                    className={`relative z-10 w-full min-w-0 shrink-0 lg:h-full rounded-2xl ${GLASS_PANEL} p-4 ${activeTab === 'today' || activeTab === 'calendar' ? 'flex' : 'hidden lg:flex'
-                      } flex-col gap-3 lg:overflow-hidden ${!isDesktopLg && activeTab === 'calendar'
-                        ? tabTransitionDir < 0
-                          ? 'animate-apple-page-prev'
-                          : 'animate-apple-page-next'
-                        : ''
-                      }`}
-                  >
-                    <div className="liquid-scroll flex-1 min-h-0 overflow-y-auto px-0.5 pr-1 flex flex-col gap-4">
-                      {/* KHỐI LỊCH TRÌNH & TIME-BLOCK (CÓ THỂ THU GỌN) */}
-                      <section className="flex flex-col min-w-0">
-                        <div className="flex items-center justify-between gap-2 shrink-0">
-                          <div className="min-w-0">
-                            <h2 className="text-sm font-bold text-slate-900 dark:text-white truncate">
-                              Lịch trình & Time-block
-                            </h2>
-                            <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400 truncate">
-                              {scheduledHoursCount} khung giờ ·{' '}
-                              {isSelectedToday ? `Hôm nay (${nowTimeHHMM})` : formatShortDateVi(selectedDate)}
-                            </p>
-                          </div>
-                          <div className="flex items-center gap-1.5 shrink-0">
-                            <button
-                              type="button"
-                              onClick={() => openNewScheduleModal()}
-                              title="Thêm khung giờ bất kỳ"
-                              className="px-2.5 py-1.5 rounded-xl bg-white/65 hover:bg-white/90 dark:bg-white/10 dark:hover:bg-white/20 border border-white/70 dark:border-white/20 flex items-center gap-1 text-[11px] font-semibold text-indigo-700 dark:text-indigo-300 transition-all cursor-pointer apple-press"
-                            >
-                              <Plus className="w-3.5 h-3.5" />
-                              <span>Thêm giờ</span>
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setScheduleOpen((o) => !o)}
-                              title={scheduleOpen ? 'Thu gọn Lịch trình' : 'Mở rộng Lịch trình'}
-                              aria-label={scheduleOpen ? 'Thu gọn Lịch trình' : 'Mở rộng Lịch trình'}
-                              aria-expanded={scheduleOpen}
-                              className="p-1.5 rounded-full bg-white/65 hover:bg-white dark:bg-white/10 dark:hover:bg-white/20 border border-white/75 dark:border-white/20 text-slate-600 dark:text-slate-200 cursor-pointer apple-press"
-                            >
-                              <ChevronDown
-                                className={`w-3.5 h-3.5 apple-chevron ${scheduleOpen ? 'rotate-180' : ''}`}
-                              />
-                            </button>
-                          </div>
-                        </div>
-
-                        <div
-                          className="apple-collapse"
-                          data-open={scheduleOpen ? 'true' : 'false'}
-                          aria-hidden={!scheduleOpen}
-                        >
-                          <div className="apple-collapse-inner">
-                            <div className="flex flex-col gap-2.5 pt-2.5">
-                              {/* Bộ chuyển đổi chế độ xem: Danh sách (Time-block) | Dạng Lịch */}
-                              <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-white/45 dark:bg-white/[0.06] border border-white/65 dark:border-white/15 shrink-0">
-                                <button
-                                  type="button"
-                                  onClick={() => setScheduleViewMode('list')}
-                                  className={`py-1 px-2 rounded-lg text-[11px] font-semibold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${scheduleViewMode === 'list'
-                                    ? 'bg-white/90 dark:bg-white/20 text-indigo-700 dark:text-white shadow-xs'
-                                    : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
-                                    }`}
-                                >
-                                  <ListChecks className="w-3.5 h-3.5" />
-                                  <span>Danh sách</span>
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => setScheduleViewMode('calendar')}
-                                  className={`py-1 px-2 rounded-lg text-[11px] font-semibold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${scheduleViewMode === 'calendar'
-                                    ? 'bg-white/90 dark:bg-white/20 text-indigo-700 dark:text-white shadow-xs'
-                                    : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
-                                    }`}
-                                >
-                                  <Calendar className="w-3.5 h-3.5" />
-                                  <span>Dạng lịch</span>
-                                </button>
-                              </div>
-
-                              {/* Bộ chọn ngày (khi ở chế độ Danh sách) hoặc Điều hướng Tháng (khi ở Dạng lịch) */}
-                              {scheduleViewMode === 'list' ? (
-                                <div className="flex items-center gap-1.5 p-1 rounded-xl bg-white/45 dark:bg-white/[0.06] border border-white/65 dark:border-white/15 shrink-0">
-                                  <button
-                                    type="button"
-                                    onClick={() => setSelectedDate((d) => shiftDateKey(d, -1))}
-                                    title="Ngày trước"
-                                    className="w-7 h-7 rounded-lg hover:bg-white/75 dark:hover:bg-white/15 flex items-center justify-center text-slate-600 dark:text-slate-300 cursor-pointer shrink-0"
-                                  >
-                                    <ChevronLeft className="w-4 h-4" />
-                                  </button>
-
-                                  <input
-                                    type="date"
-                                    value={selectedDate}
-                                    onChange={(e) => {
-                                      if (e.target.value) setSelectedDate(e.target.value);
-                                    }}
-                                    aria-label="Chọn ngày xem lịch trình"
-                                    className="flex-1 min-w-0 bg-transparent text-center text-[11.5px] font-semibold text-slate-800 dark:text-slate-100 focus:outline-none cursor-pointer"
-                                  />
-
-                                  <button
-                                    type="button"
-                                    onClick={() => setSelectedDate((d) => shiftDateKey(d, 1))}
-                                    title="Ngày sau"
-                                    className="w-7 h-7 rounded-lg hover:bg-white/75 dark:hover:bg-white/15 flex items-center justify-center text-slate-600 dark:text-slate-300 cursor-pointer shrink-0"
-                                  >
-                                    <ChevronRight className="w-4 h-4" />
-                                  </button>
-
-                                  {!isSelectedToday && (
-                                    <button
-                                      type="button"
-                                      onClick={() => setSelectedDate(systemTodayKey)}
-                                      className="px-2 py-1 rounded-lg bg-[#0071E3] text-white text-[10px] font-semibold cursor-pointer shrink-0"
-                                    >
-                                      Hôm nay
-                                    </button>
-                                  )}
-                                </div>
-                              ) : (
-                                <div className="flex items-center justify-between gap-1.5 p-1 rounded-xl bg-white/45 dark:bg-white/[0.06] border border-white/65 dark:border-white/15 shrink-0">
-                                  <button
-                                    type="button"
-                                    onClick={() => setCalendarMonth((m) => shiftMonthKey(m, -1))}
-                                    title="Tháng trước"
-                                    className="w-7 h-7 rounded-lg hover:bg-white/75 dark:hover:bg-white/15 flex items-center justify-center text-slate-600 dark:text-slate-300 cursor-pointer shrink-0"
-                                  >
-                                    <ChevronLeft className="w-4 h-4" />
-                                  </button>
-
-                                  <span className="text-[12px] font-bold text-slate-800 dark:text-slate-100 truncate">
-                                    {formatMonthTitleVi(calendarMonth)}
-                                  </span>
-
-                                  <div className="flex items-center gap-1 shrink-0">
-                                    {!isSelectedToday && (
-                                      <button
-                                        type="button"
-                                        onClick={() => {
-                                          setSelectedDate(systemTodayKey);
-                                          setCalendarMonth(systemTodayKey.slice(0, 7));
-                                        }}
-                                        className="px-2 py-1 rounded-lg bg-[#0071E3] text-white text-[10px] font-semibold cursor-pointer"
-                                      >
-                                        Hôm nay
-                                      </button>
-                                    )}
-                                    <button
-                                      type="button"
-                                      onClick={() => setCalendarMonth((m) => shiftMonthKey(m, 1))}
-                                      title="Tháng sau"
-                                      className="w-7 h-7 rounded-lg hover:bg-white/75 dark:hover:bg-white/15 flex items-center justify-center text-slate-600 dark:text-slate-300 cursor-pointer shrink-0"
-                                    >
-                                      <ChevronRight className="w-4 h-4" />
-                                    </button>
-                                  </div>
-                                </div>
-                              )}
-
-                              <div className="flex flex-col gap-2 min-w-0">
-                                {scheduleViewMode === 'calendar' && (
-                                  <div className="rounded-2xl bg-white/45 dark:bg-white/[0.05] border border-white/65 dark:border-white/15 p-2.5 flex flex-col gap-1.5 shrink-0 animate-apple-tab">
-                                    <div className="grid grid-cols-7 gap-1">
-                                      {['T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'CN'].map((dow) => (
+                                    if (taskViewMode === 'cards') {
+                                      return (
                                         <div
-                                          key={dow}
-                                          className="text-center text-[10px] font-bold text-slate-500 dark:text-slate-400 py-0.5"
+                                          key={task.id}
+                                          {...dragHandlers}
+                                          className={`group rounded-2xl p-4 min-w-0 flex flex-col justify-between gap-3 ${isDragging ? 'border-2' : GLASS_CARD
+                                            } ${task.done && !isDragging ? 'opacity-65' : ''} ${dragClasses}`}
                                         >
-                                          {dow}
-                                        </div>
-                                      ))}
-                                    </div>
-                                    <div className="grid grid-cols-7 gap-1">
-                                      {monthGridCells.map((cell) => {
-                                        const dayBlocks = scheduleByDate[cell.dateKey] || [];
-                                        const dayTaskCount = (tasksByDateMap[cell.dateKey] || []).length;
-                                        const isTodayCell = cell.dateKey === systemTodayKey;
-                                        const isSelectedCell = cell.dateKey === selectedDate;
-                                        return (
-                                          <button
-                                            type="button"
-                                            key={cell.dateKey}
-                                            onClick={() => setSelectedDate(cell.dateKey)}
-                                            title={`${cell.dateKey}${dayBlocks.length ? ` · ${dayBlocks.length} lịch` : ''}${dayTaskCount ? ` · ${dayTaskCount} việc` : ''}`}
-                                            className={`h-9 rounded-lg flex flex-col items-center justify-center gap-0.5 border text-[11px] font-semibold transition-all cursor-pointer ${isSelectedCell
-                                              ? 'bg-[#0071E3] text-white border-[#0071E3] shadow-xs'
-                                              : isTodayCell
-                                                ? 'bg-indigo-500/15 dark:bg-indigo-400/20 text-indigo-700 dark:text-indigo-200 border-indigo-400/60'
-                                                : cell.inCurrentMonth
-                                                  ? 'bg-white/45 hover:bg-white/80 dark:bg-white/[0.04] dark:hover:bg-white/15 text-slate-800 dark:text-slate-100 border-white/55 dark:border-white/10'
-                                                  : 'bg-transparent text-slate-400 dark:text-slate-500 border-transparent opacity-45'
-                                              }`}
-                                          >
-                                            <span className="leading-none">{cell.dayNumber}</span>
-                                            {(dayBlocks.length > 0 || dayTaskCount > 0) && (
-                                              <span className="flex items-center gap-0.5">
-                                                {dayBlocks.slice(0, 3).map((b, idx) => {
-                                                  const isBlockDone = Boolean(findLinkedTaskForBlock(b)?.done);
-                                                  return (
-                                                    <span
-                                                      key={b.id || idx}
-                                                      className={`w-1 h-1 rounded-full ${isSelectedCell
-                                                          ? isBlockDone
-                                                            ? 'bg-emerald-200'
-                                                            : 'bg-white'
-                                                          : isBlockDone
-                                                            ? 'bg-emerald-500'
-                                                            : (projectMap[b.projectId] || PROJECTS[1]).dotClass.split(' ')[0]
-                                                        }`}
-                                                    />
-                                                  );
-                                                })}
-                                                {dayBlocks.length === 0 && dayTaskCount > 0 && (
-                                                  <span
-                                                    className={`w-1 h-1 rounded-full ${isSelectedCell ? 'bg-white/80' : 'bg-slate-400'
-                                                      }`}
-                                                  />
-                                                )}
+                                          {isDragging && (
+                                            <div className="pointer-events-none absolute inset-0 flex items-center justify-center rounded-2xl z-10">
+                                              <span className="px-2.5 py-1 rounded-full bg-indigo-600/90 text-white text-[10.5px] font-semibold shadow-sm">
+                                                Thả để đặt tại đây
                                               </span>
-                                            )}
-                                          </button>
-                                        );
-                                      })}
-                                    </div>
-                                  </div>
-                                )}
-
-                                {scheduleViewMode === 'calendar' && (
-                                  <div className="flex items-center justify-between gap-2 px-1 pt-1 shrink-0">
-                                    <span className="text-[11px] font-bold text-slate-700 dark:text-slate-200 truncate">
-                                      {formatTaskDateMilestone(selectedDate, systemTodayKey).title}
-                                    </span>
-                                    <span className="text-[10.5px] font-semibold text-indigo-700 dark:text-indigo-300 shrink-0">
-                                      {scheduledHoursCount} khung giờ
-                                    </span>
-                                  </div>
-                                )}
-                                {currentScheduleBlocks.length === 0 ? (
-                                  <div className="min-h-[140px] rounded-2xl border border-dashed border-white/75 dark:border-white/20 bg-white/25 dark:bg-white/[0.03] p-4 flex flex-col items-center justify-center text-center gap-2.5">
-                                    <div className="w-10 h-10 rounded-2xl bg-indigo-500/15 text-indigo-600 dark:text-indigo-300 flex items-center justify-center">
-                                      <Clock className="w-5 h-5" />
-                                    </div>
-                                    <div>
-                                      <p className="text-xs font-bold text-slate-800 dark:text-slate-100">
-                                        Chưa có lịch trình cho ngày này
-                                      </p>
-                                      <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1 leading-relaxed">
-                                        Khung giờ hoàn toàn tự do — bạn có thể thêm bất kỳ giờ nào (ví dụ 06:15, 13:40, 21:30).
-                                      </p>
-                                    </div>
-                                    <button
-                                      type="button"
-                                      onClick={() => openNewScheduleModal()}
-                                      className="px-3.5 py-2 rounded-full bg-[#0071E3] hover:bg-[#0077ED] text-white text-xs font-semibold flex items-center gap-1.5 apple-press cursor-pointer shadow-sm"
-                                    >
-                                      <Plus className="w-3.5 h-3.5" />
-                                      Thêm khung giờ đầu tiên
-                                    </button>
-                                  </div>
-                                ) : (
-                                  (() => {
-                                    let nowInserted = false;
-                                    const items = [];
-                                    currentScheduleBlocks.forEach((block) => {
-                                      const blockMins = timeToMinutes(block.hour);
-                                      if (isSelectedToday && !nowInserted && blockMins > nowMinutes) {
-                                        nowInserted = true;
-                                        items.push(
-                                          <div key="now-marker" className="flex items-center gap-2 py-0.5">
-                                            <span className="font-mono-timer text-[10px] font-bold text-rose-500 w-11 shrink-0">
-                                              {nowTimeHHMM}
-                                            </span>
-                                            <div className="flex-1 h-[1.5px] bg-gradient-to-r from-rose-500 to-transparent relative">
-                                              <span className="absolute -left-1 -top-[3px] w-2 h-2 rounded-full bg-rose-500 shadow-[0_0_8px_rgba(244,63,94,0.8)]" />
                                             </div>
-                                            <span className="text-[10px] font-semibold text-rose-500 shrink-0">
-                                              Bây giờ
-                                            </span>
-                                          </div>
-                                        );
-                                      }
-                                      const proj = projectMap[block.projectId] || PROJECTS[1];
-                                      const linkedTask = findLinkedTaskForBlock(block);
-                                      const isBlockDone = Boolean(linkedTask?.done);
-                                      items.push(
-                                        <div key={block.id} className="flex items-start gap-2.5 min-w-0">
-                                          <span
-                                            className={`font-mono-timer text-[11px] font-semibold w-11 pt-2.5 shrink-0 transition-colors ${isBlockDone
-                                                ? 'text-emerald-600/80 dark:text-emerald-400/80 line-through opacity-75'
-                                                : 'text-slate-600 dark:text-slate-300'
-                                              }`}
-                                          >
-                                            {block.hour}
-                                          </span>
-
-                                          <div
-                                            onClick={() => openEditScheduleModal(block)}
-                                            className={`group flex-1 min-w-0 rounded-xl backdrop-blur-xl px-3 py-2 flex items-start justify-between gap-2 transition-all duration-300 hover:-translate-y-0.5 cursor-pointer ${isBlockDone
-                                                ? 'bg-emerald-500/12 dark:bg-emerald-500/15 border border-emerald-400/45 dark:border-emerald-400/30 text-slate-600 dark:text-slate-300 opacity-80'
-                                                : proj.blockClass
-                                              }`}
-                                          >
-                                            <div className="flex items-start gap-2 min-w-0 flex-1">
-                                              {linkedTask && (
-                                                <button
-                                                  type="button"
-                                                  onClick={(e) => {
-                                                    e.stopPropagation();
-                                                    toggleTaskDone(linkedTask.id);
-                                                  }}
-                                                  aria-label={isBlockDone ? 'Đánh dấu chưa xong' : 'Đánh dấu hoàn thành'}
-                                                  title={isBlockDone ? 'Đánh dấu chưa xong' : 'Đánh dấu hoàn thành'}
-                                                  className={`mt-0.5 w-4 h-4 rounded-full border flex items-center justify-center shrink-0 transition-all cursor-pointer apple-press ${isBlockDone
-                                                      ? 'bg-emerald-500 border-emerald-400 text-white shadow-[0_0_8px_rgba(16,185,129,0.45)] animate-apple-pop'
-                                                      : 'border-current/35 bg-white/45 dark:bg-white/10 hover:border-emerald-500'
-                                                    }`}
-                                                >
-                                                  {isBlockDone && <Check className="w-2.5 h-2.5" strokeWidth={3} />}
-                                                </button>
+                                          )}
+                                          <div className={`flex items-start justify-between gap-2 min-w-0 ${isDragging ? 'opacity-15 pointer-events-none' : ''}`}>
+                                            <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                                              <span
+                                                data-task-drag-handle="true"
+                                                title="Kéo thả để đổi thứ tự"
+                                                className="touch-none inline-flex items-center p-1 -ml-1.5 rounded-lg hover:bg-white/60 dark:hover:bg-white/15 text-slate-400 group-hover:text-indigo-600 dark:text-slate-500 dark:group-hover:text-indigo-300 cursor-grab active:cursor-grabbing shrink-0 transition-colors"
+                                              >
+                                                <GripVertical className="w-3.5 h-3.5" />
+                                              </span>
+                                              <span
+                                                className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${PRIORITY_STYLES[task.priority]}`}
+                                              >
+                                                {task.priority}
+                                              </span>
+                                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium bg-white/60 dark:bg-white/10 border border-white/60 dark:border-white/15 text-slate-700 dark:text-slate-200">
+                                                <span className={`w-1.5 h-1.5 rounded-full ${proj.dotClass}`} />
+                                                {proj.name}
+                                              </span>
+                                              {task.isFocusGoal && (
+                                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-amber-500/15 text-amber-700 dark:text-amber-200 border border-amber-400/30">
+                                                  <Target className="w-2.5 h-2.5 shrink-0" />
+                                                  Trọng tâm
+                                                </span>
                                               )}
-                                              <div className="min-w-0 flex-1">
-                                                <p
-                                                  className={`text-xs font-semibold leading-snug break-words whitespace-normal [overflow-wrap:anywhere] transition-colors ${isBlockDone ? 'line-through text-slate-500 dark:text-slate-400' : ''
-                                                    }`}
-                                                >
-                                                  {block.title}
-                                                </p>
-                                                <p
-                                                  className={`text-[10px] font-medium mt-0.5 break-words ${isBlockDone
-                                                      ? 'text-emerald-700/85 dark:text-emerald-300/85'
-                                                      : proj.metaClass
-                                                    }`}
-                                                >
-                                                  {block.hour} · {proj.name}
-                                                  {isBlockDone ? ' · Đã xong' : ''}
-                                                </p>
-                                              </div>
                                             </div>
-                                            <div className="flex items-center gap-0.5 shrink-0">
+                                            <div className="flex items-center gap-1 shrink-0">
                                               <button
                                                 type="button"
-                                                onClick={(e) => {
-                                                  e.stopPropagation();
-                                                  openEditScheduleModal(block);
-                                                }}
-                                                title="Sửa khung giờ"
-                                                className="opacity-80 sm:opacity-0 sm:group-hover:opacity-100 p-1 rounded-lg hover:bg-white/40 dark:hover:bg-white/15 transition-opacity cursor-pointer"
+                                                onClick={() => openEditTaskModal(task)}
+                                                title="Chỉnh sửa công việc"
+                                                className="opacity-85 sm:opacity-0 sm:group-hover:opacity-100 p-1 rounded-lg hover:bg-white/60 dark:hover:bg-white/15 text-slate-500 hover:text-indigo-600 transition-opacity cursor-pointer"
                                               >
                                                 <Pencil className="w-3 h-3" />
                                               </button>
                                               <button
                                                 type="button"
-                                                onClick={(e) => {
-                                                  e.stopPropagation();
-                                                  handleRemoveScheduleBlock(block.id, block.date || selectedDate);
-                                                }}
-                                                title="Xóa khỏi lịch"
-                                                className="opacity-80 sm:opacity-0 sm:group-hover:opacity-100 p-1 rounded-lg hover:bg-rose-500/20 text-rose-600 dark:text-rose-300 transition-opacity cursor-pointer"
+                                                onClick={() => handleDeleteTask(task.id)}
+                                                title="Xóa công việc"
+                                                className="opacity-85 sm:opacity-0 sm:group-hover:opacity-100 p-1 rounded-lg hover:bg-rose-500/15 text-slate-500 hover:text-rose-500 transition-opacity cursor-pointer"
                                               >
                                                 <Trash2 className="w-3 h-3" />
                                               </button>
+                                              <button
+                                                type="button"
+                                                onClick={() => toggleTaskDone(task.id)}
+                                                aria-label={task.done ? 'Đánh dấu chưa xong' : 'Đánh dấu hoàn thành'}
+                                                className={`w-[18px] h-[18px] rounded-md border flex items-center justify-center shrink-0 apple-press cursor-pointer ml-0.5 ${task.done
+                                                  ? 'bg-emerald-500 border-emerald-400 text-white shadow-[0_0_8px_rgba(16,185,129,0.5)] animate-apple-pop'
+                                                  : 'border-slate-400/60 dark:border-white/30 bg-white/50 dark:bg-white/5 hover:border-indigo-500'
+                                                  }`}
+                                              >
+                                                {task.done && <Check className="w-3 h-3" />}
+                                              </button>
                                             </div>
                                           </div>
-                                        </div>
-                                      );
-                                    });
-                                    if (isSelectedToday && !nowInserted) {
-                                      items.push(
-                                        <div key="now-marker-end" className="flex items-center gap-2 py-0.5">
-                                          <span className="font-mono-timer text-[10px] font-bold text-rose-500 w-11 shrink-0">
-                                            {nowTimeHHMM}
-                                          </span>
-                                          <div className="flex-1 h-[1.5px] bg-gradient-to-r from-rose-500 to-transparent relative">
-                                            <span className="absolute -left-1 -top-[3px] w-2 h-2 rounded-full bg-rose-500 shadow-[0_0_8px_rgba(244,63,94,0.8)]" />
+
+                                          <p
+                                            onClick={() => toggleTaskDone(task.id)}
+                                            className={`text-[13.5px] font-semibold leading-snug break-words [overflow-wrap:anywhere] cursor-pointer ${task.done
+                                              ? 'line-through text-slate-500 dark:text-slate-400'
+                                              : 'text-slate-900 dark:text-white'
+                                              } ${isDragging ? 'opacity-15 pointer-events-none' : ''}`}
+                                          >
+                                            {task.title}
+                                          </p>
+
+                                          <div className={`flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-white/45 dark:border-white/10 min-w-0 ${isDragging ? 'opacity-15 pointer-events-none' : ''}`}>
+                                            <div className="flex flex-wrap items-center gap-1 min-w-0">
+                                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium bg-white/55 dark:bg-white/10 border border-white/60 dark:border-white/15 text-slate-600 dark:text-slate-300">
+                                                <Calendar className="w-2.5 h-2.5 shrink-0" />
+                                                {group.meta.short}
+                                              </span>
+                                              <span className="px-2 py-0.5 rounded-full text-[10px] font-medium bg-white/45 dark:bg-white/5 text-slate-600 dark:text-slate-300 max-w-full break-words [overflow-wrap:anywhere]">
+                                                #{task.tag}
+                                              </span>
+                                              {task.isFocusGoal && (
+                                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-amber-500/15 text-amber-700 dark:text-amber-200 border border-amber-400/30">
+                                                  <Target className="w-2.5 h-2.5 shrink-0" />
+                                                  Trọng tâm
+                                                </span>
+                                              )}
+                                              {linkedBlocks.length > 0 && (
+                                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-indigo-500/15 text-indigo-700 dark:text-indigo-200 border border-indigo-400/25">
+                                                  <Clock className="w-2.5 h-2.5 shrink-0" />
+                                                  {linkedBlocks.map((b) => b.hour).join(', ')}
+                                                </span>
+                                              )}
+                                            </div>
+                                            {!task.done && (
+                                              <button
+                                                type="button"
+                                                onClick={() => handleScheduleTask(task)}
+                                                title="Đưa công việc lên lịch"
+                                                className="flex items-center gap-1 px-2.5 py-1 rounded-xl bg-white/65 hover:bg-indigo-500 hover:text-white text-slate-700 dark:bg-white/10 dark:hover:bg-indigo-500 dark:text-slate-200 border border-white/75 dark:border-white/20 text-[10.5px] font-semibold apple-press cursor-pointer shrink-0 shadow-2xs"
+                                              >
+                                                <CalendarPlus className="w-3 h-3" />
+                                                <span>Lên lịch</span>
+                                              </button>
+                                            )}
                                           </div>
-                                          <span className="text-[10px] font-semibold text-rose-500 shrink-0">
-                                            Bây giờ
-                                          </span>
                                         </div>
                                       );
                                     }
-                                    return items;
-                                  })()
+
+                                    return (
+                                      <div
+                                        key={task.id}
+                                        {...dragHandlers}
+                                        className={`group flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-3 px-3.5 sm:px-4 py-3 rounded-2xl min-w-0 ${isDragging ? 'border-2' : GLASS_CARD
+                                          } ${task.done && !isDragging ? 'opacity-60' : ''} ${dragClasses}`}
+                                      >
+                                        {isDragging && (
+                                          <div className="pointer-events-none absolute inset-0 flex items-center justify-center rounded-2xl z-10">
+                                            <span className="px-2.5 py-0.5 rounded-full bg-indigo-600/90 text-white text-[10.5px] font-semibold shadow-sm">
+                                              Thả để đặt tại đây
+                                            </span>
+                                          </div>
+                                        )}
+                                        <div className={`flex items-start gap-2 sm:gap-2.5 min-w-0 flex-1 ${isDragging ? 'opacity-15 pointer-events-none' : ''}`}>
+                                          <span
+                                            data-task-drag-handle="true"
+                                            title="Kéo thả để đổi thứ tự"
+                                            className="touch-none mt-0.5 inline-flex items-center p-0.5 -ml-1 rounded-lg hover:bg-white/60 dark:hover:bg-white/15 text-slate-400 group-hover:text-indigo-600 dark:text-slate-500 dark:group-hover:text-indigo-300 cursor-grab active:cursor-grabbing shrink-0 transition-colors"
+                                          >
+                                            <GripVertical className="w-3.5 h-3.5" />
+                                          </span>
+                                          <button
+                                            onClick={() => toggleTaskDone(task.id)}
+                                            className={`mt-0.5 w-[18px] h-[18px] rounded-md border flex items-center justify-center shrink-0 apple-press cursor-pointer ${task.done
+                                              ? 'bg-emerald-500 border-emerald-400 text-white shadow-[0_0_8px_rgba(16,185,129,0.5)] animate-apple-pop'
+                                              : 'border-slate-400/60 dark:border-white/30 bg-white/50 dark:bg-white/5 hover:border-indigo-500'
+                                              }`}
+                                          >
+                                            {task.done && <Check className="w-3 h-3" />}
+                                          </button>
+
+                                          <div className="min-w-0 flex-1">
+                                            <p
+                                              onClick={() => toggleTaskDone(task.id)}
+                                              className={`text-[13px] font-medium leading-snug break-words [overflow-wrap:anywhere] cursor-pointer ${task.done
+                                                ? 'line-through text-slate-500 dark:text-slate-400'
+                                                : 'text-slate-900 dark:text-white'
+                                                }`}
+                                            >
+                                              {task.title}
+                                            </p>
+                                            <div className="flex flex-wrap items-center gap-1.5 mt-1.5 min-w-0">
+                                              <span
+                                                className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${PRIORITY_STYLES[task.priority]
+                                                  }`}
+                                              >
+                                                {task.priority}
+                                              </span>
+                                              <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] font-medium bg-white/60 dark:bg-white/10 border border-white/60 dark:border-white/15 text-slate-700 dark:text-slate-200">
+                                                <span className={`w-1.5 h-1.5 rounded-full ${proj.dotClass}`} />
+                                                {proj.name}
+                                              </span>
+                                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium bg-white/55 dark:bg-white/10 border border-white/60 dark:border-white/15 text-slate-600 dark:text-slate-300">
+                                                <Calendar className="w-2.5 h-2.5 shrink-0" />
+                                                {group.meta.short}
+                                              </span>
+                                              <span className="px-2 py-0.5 rounded-full text-[10px] font-medium bg-white/45 dark:bg-white/5 text-slate-600 dark:text-slate-300 max-w-full break-words [overflow-wrap:anywhere]">
+                                                #{task.tag}
+                                              </span>
+                                              {task.isFocusGoal && (
+                                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-amber-500/15 text-amber-700 dark:text-amber-200 border border-amber-400/30">
+                                                  <Target className="w-2.5 h-2.5 shrink-0" />
+                                                  Trọng tâm
+                                                </span>
+                                              )}
+                                              {linkedBlocks.length > 0 && (
+                                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-indigo-500/15 text-indigo-700 dark:text-indigo-200 border border-indigo-400/25">
+                                                  <Clock className="w-2.5 h-2.5 shrink-0" />
+                                                  {linkedBlocks.map((b) => b.hour).join(', ')}
+                                                </span>
+                                              )}
+                                            </div>
+                                          </div>
+                                        </div>
+
+                                        <div className={`flex items-center justify-end sm:justify-start gap-1.5 shrink-0 ${isDragging ? 'opacity-15 pointer-events-none' : ''}`}>
+                                          {!task.done && (
+                                            <button
+                                              onClick={() => handleScheduleTask(task)}
+                                              title="Đưa công việc lên lịch"
+                                              className="flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl backdrop-blur-md bg-white/65 hover:bg-indigo-500 hover:text-white text-slate-700 dark:bg-white/10 dark:hover:bg-indigo-500 dark:text-slate-200 border border-white/75 dark:border-white/20 text-[11px] font-semibold apple-press cursor-pointer shadow-2xs"
+                                            >
+                                              <CalendarPlus className="w-3.5 h-3.5" />
+                                              <span>Đưa lên lịch</span>
+                                            </button>
+                                          )}
+                                          <button
+                                            onClick={() => openEditTaskModal(task)}
+                                            title="Chỉnh sửa công việc"
+                                            className="p-1.5 rounded-xl bg-white/55 hover:bg-white/90 dark:bg-white/10 dark:hover:bg-white/20 border border-white/70 dark:border-white/15 text-slate-600 hover:text-indigo-600 dark:text-slate-300 dark:hover:text-white apple-press cursor-pointer"
+                                          >
+                                            <Pencil className="w-3.5 h-3.5" />
+                                          </button>
+                                          <button
+                                            onClick={() => handleDeleteTask(task.id)}
+                                            title="Xóa công việc"
+                                            className="p-1.5 rounded-xl bg-white/55 hover:bg-rose-500/15 dark:bg-white/10 dark:hover:bg-rose-500/20 border border-white/70 dark:border-white/15 text-slate-500 hover:text-rose-600 dark:text-slate-300 dark:hover:text-rose-400 apple-press cursor-pointer"
+                                          >
+                                            <Trash2 className="w-3.5 h-3.5" />
+                                          </button>
+                                        </div>
+                                      </div>
+                                    );
+                                  })}
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </section>
+                  </div>
+                )}
+
+                {/* NOTES VIEW — APPLE NOTES LIQUID GLASS MASTER-DETAIL (SYNCED PC & MOBILE) */}
+                {activeTab === 'notes' && (
+                  <div className="h-full flex flex-col md:flex-row rounded-2xl overflow-hidden liquid-card border border-white/60 dark:border-white/15 shadow-[inset_0_1px_1px_rgba(255,255,255,0.65),0_12px_36px_rgba(15,23,42,0.06)] min-h-[500px]">
+                    {/* MASTER PANE: DANH SÁCH GHI CHÚ */}
+                    <div
+                      style={isTabletMd ? { width: `${notesListWidth}px` } : undefined}
+                      className={`${mobileNoteView === 'editor' ? 'hidden md:flex' : 'flex animate-apple-tab'
+                        } w-full shrink-0 p-3.5 flex-col gap-3 overflow-y-auto liquid-scroll bg-white/25 dark:bg-white/[0.03]`}
+                    >
+                      {/* Search + New Note Header */}
+                      <div className="flex items-center gap-2">
+                        <div className="flex-1 flex items-center gap-2 px-3 py-2 rounded-full bg-white/60 dark:bg-white/10 border border-white/70 dark:border-white/15 shadow-[inset_0_1px_1px_rgba(255,255,255,0.6)]">
+                          <Search className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400 shrink-0" />
+                          <input
+                            type="text"
+                            value={noteSearchQuery}
+                            onChange={(e) => setNoteSearchQuery(e.target.value)}
+                            placeholder="Tìm ghi chú..."
+                            className="w-full min-w-0 bg-transparent text-xs text-slate-800 dark:text-white placeholder:text-slate-500 dark:placeholder:text-slate-400 focus:outline-none"
+                          />
+                          {noteSearchQuery && (
+                            <button
+                              onClick={() => setNoteSearchQuery('')}
+                              className="text-slate-400 hover:text-slate-600 cursor-pointer"
+                            >
+                              <X className="w-3 h-3" />
+                            </button>
+                          )}
+                        </div>
+                        <button
+                          onClick={handleCreateNote}
+                          title="Tạo ghi chú mới"
+                          className="h-9 px-3.5 rounded-full bg-indigo-600/90 hover:bg-indigo-600 text-white text-xs font-semibold flex items-center gap-1.5 shrink-0 apple-press cursor-pointer shadow-[inset_0_1px_1px_rgba(255,255,255,0.45),0_4px_12px_rgba(79,70,229,0.28)]"
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                          <span>Mới</span>
+                        </button>
+                      </div>
+
+                      {/* Notes Count & Hint */}
+                      <div className="flex items-center justify-between px-1 text-[10px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                        <span>{filteredNotes.length} ghi chú</span>
+                        <span className="md:hidden text-indigo-600 dark:text-indigo-300 normal-case font-medium">
+                          Chạm để mở
+                        </span>
+                      </div>
+
+                      {/* Notes Cards */}
+                      {filteredNotes.length === 0 ? (
+                        <div className="rounded-2xl border border-dashed border-white/60 dark:border-white/15 p-6 text-center text-xs text-slate-500 dark:text-slate-400">
+                          Không tìm thấy ghi chú phù hợp.
+                        </div>
+                      ) : (
+                        <div className="flex flex-col gap-2">
+                          {filteredNotes.map((note) => {
+                            const isSelected = note.id === activeNote?.id;
+                            const linkedCount = note.linkedTaskIds?.length || 0;
+                            return (
+                              <div
+                                key={note.clientKey || note.id}
+                                onClick={() => {
+                                  if (activeNote?.id && activeNote.id !== note.id) {
+                                    flushPendingNoteSync(activeNote.id);
+                                  }
+                                  setActiveNoteId(note.id);
+                                  setMobileNoteView('editor');
+                                  setLinkPickerOpen(false);
+                                }}
+                                className={`group relative text-left p-3.5 rounded-2xl border min-w-0 w-full apple-press cursor-pointer ${isSelected
+                                  ? 'bg-white/80 dark:bg-white/15 border-white/90 dark:border-white/30 shadow-[inset_0_1px_1px_rgba(255,255,255,0.85),0_6px_20px_rgba(79,70,229,0.10)]'
+                                  : 'bg-white/40 dark:bg-white/5 border-white/50 dark:border-white/10 hover:bg-white/65 dark:hover:bg-white/10'
+                                  }`}
+                              >
+                                <div className="flex items-start justify-between gap-2 min-w-0">
+                                  <div className="text-[13px] font-semibold text-slate-900 dark:text-white break-words [overflow-wrap:anywhere] line-clamp-2 flex-1 min-w-0">
+                                    {note.title || 'Chưa có tiêu đề'}
+                                  </div>
+                                  {note.pinned && (
+                                    <Pin className="w-3.5 h-3.5 text-amber-500 fill-amber-400/70 shrink-0 mt-0.5" />
+                                  )}
+                                </div>
+
+                                <p className="text-[11px] text-slate-600 dark:text-slate-300 line-clamp-2 break-words [overflow-wrap:anywhere] mt-1 leading-relaxed">
+                                  {note.content}
+                                </p>
+
+                                <div className="flex flex-wrap items-center justify-between gap-2 mt-2.5 min-w-0">
+                                  <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                                    <span className="px-2 py-0.5 rounded-full bg-indigo-500/12 dark:bg-indigo-400/20 text-indigo-700 dark:text-indigo-300 text-[10px] font-semibold max-w-full break-words [overflow-wrap:anywhere]">
+                                      {note.tags[0] || '#ghichu'}
+                                    </span>
+                                    {linkedCount > 0 && (
+                                      <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-white/70 dark:bg-white/10 text-[10px] font-medium text-slate-600 dark:text-slate-300">
+                                        <Link2 className="w-2.5 h-2.5 text-indigo-500" />
+                                        {linkedCount}
+                                      </span>
+                                    )}
+                                  </div>
+                                  <span className="text-[10px] text-slate-500 dark:text-slate-400 shrink-0">
+                                    {note.updatedAt}
+                                  </span>
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+
+                    {/* THANH KÉO THẢ ĐỘ RỘNG DANH SÁCH GHI CHÚ ↔ TRÌNH SOẠN THẢO */}
+                    <div
+                      role="separator"
+                      aria-orientation="vertical"
+                      title="Kéo thả để chỉnh độ rộng danh sách ghi chú (nhấn đúp để đặt lại)"
+                      onPointerDown={(e) => startResize('notes', e)}
+                      onDoubleClick={() => resetPanelWidth('notes')}
+                      className="hidden md:flex w-2.5 shrink-0 items-center justify-center cursor-col-resize group select-none border-x border-white/45 dark:border-white/10 bg-white/15 dark:bg-white/[0.02]"
+                    >
+                      <span
+                        className={`w-1 rounded-full transition-all duration-200 ${resizingPanel === 'notes'
+                          ? 'h-16 bg-indigo-500 shadow-[0_0_8px_rgba(99,102,241,0.7)]'
+                          : 'h-8 bg-slate-400/35 dark:bg-white/20 group-hover:h-14 group-hover:bg-indigo-500/80'
+                          }`}
+                      />
+                    </div>
+
+                    {/* DETAIL PANE: TRÌNH SOẠN THẢO KÍNH LỎNG */}
+                    {activeNote ? (
+                      <div
+                        key={activeNote.clientKey || activeNote.id}
+                        className={`${mobileNoteView === 'list' ? 'hidden md:flex' : 'flex animate-apple-tab'
+                          } flex-1 min-w-0 p-4 sm:p-6 flex-col gap-4 overflow-y-auto liquid-scroll`}
+                      >
+                        {/* Apple Notes Top Action Toolbar */}
+                        <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-white/45 dark:border-white/10">
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              onClick={() => setMobileNoteView('list')}
+                              className="md:hidden inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-white/65 dark:bg-white/10 border border-white/70 dark:border-white/15 text-xs font-semibold text-indigo-600 dark:text-indigo-300 apple-press cursor-pointer"
+                            >
+                              <ChevronLeft className="w-3.5 h-3.5" />
+                              Ghi chú
+                            </button>
+
+                            <button
+                              onClick={() => togglePinNote(activeNote.id)}
+                              title={activeNote.pinned ? 'Bỏ ghim' : 'Ghim lên đầu'}
+                              className={`p-1.5 sm:px-2.5 sm:py-1.5 rounded-full border text-[11px] font-semibold flex items-center gap-1 apple-press cursor-pointer ${activeNote.pinned
+                                ? 'bg-amber-400/20 border-amber-300/70 text-amber-700 dark:text-amber-300'
+                                : 'bg-white/55 hover:bg-white/80 dark:bg-white/10 dark:hover:bg-white/15 border-white/65 dark:border-white/15 text-slate-600 dark:text-slate-300'
+                                }`}
+                            >
+                              <Pin className="w-3.5 h-3.5" />
+                              <span className="hidden sm:inline">{activeNote.pinned ? 'Đã ghim' : 'Ghim'}</span>
+                            </button>
+
+                            <div className="hidden sm:flex items-center gap-1 pl-1">
+                              <button
+                                type="button"
+                                onClick={() => appendNoteSnippet('## Tiêu đề mục\n')}
+                                title="Chèn tiêu đề"
+                                className="px-2 py-1 rounded-full bg-white/45 hover:bg-white/75 dark:bg-white/5 dark:hover:bg-white/15 border border-white/60 dark:border-white/10 text-[11px] font-medium text-slate-600 dark:text-slate-300 flex items-center gap-1 apple-press cursor-pointer"
+                              >
+                                <Heading2 className="w-3 h-3" />
+                                Mục
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => appendNoteSnippet('☐ Việc cần làm mới')}
+                                title="Chèn checklist"
+                                className="px-2 py-1 rounded-full bg-white/45 hover:bg-white/75 dark:bg-white/5 dark:hover:bg-white/15 border border-white/60 dark:border-white/10 text-[11px] font-medium text-slate-600 dark:text-slate-300 flex items-center gap-1 apple-press cursor-pointer"
+                              >
+                                <ListChecks className="w-3 h-3" />
+                                Checklist
+                              </button>
+                            </div>
+                          </div>
+
+                          <div className="flex items-center gap-2">
+                            <span className="text-[11px] text-slate-500 dark:text-slate-400 font-medium">
+                              {activeNoteWordCount} từ
+                            </span>
+                            {noteSaveStatus === 'saving' ? (
+                              <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-amber-600 dark:text-amber-300">
+                                <span className="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse" />
+                                Đang lưu...
+                              </span>
+                            ) : noteSaveStatus === 'error' ? (
+                              <button
+                                type="button"
+                                onClick={() => flushPendingNoteSync(activeNote.id)}
+                                className="inline-flex items-center gap-1 text-[11px] font-semibold text-rose-600 dark:text-rose-400 hover:underline cursor-pointer"
+                                title="Bấm để đồng bộ lại"
+                              >
+                                <span className="w-1.5 h-1.5 rounded-full bg-rose-500" />
+                                Thử lưu lại
+                              </button>
+                            ) : (
+                              <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">
+                                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+                                Đã lưu
+                              </span>
+                            )}
+                            <button
+                              onClick={() => deleteNote(activeNote.id)}
+                              title="Xóa ghi chú"
+                              className="p-1.5 rounded-full hover:bg-rose-500/15 text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 apple-press cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </div>
+
+                        {/* Title & Tags */}
+                        <div className="flex flex-col gap-2.5">
+                          <input
+                            type="text"
+                            value={noteTitleDraft}
+                            onCompositionStart={() => {
+                              noteTitleComposingRef.current = true;
+                            }}
+                            onCompositionEnd={(e) => {
+                              noteTitleComposingRef.current = false;
+                              const nextVal = e.target.value;
+                              setNoteTitleDraft(nextVal);
+                              updateActiveNote({ title: nextVal });
+                            }}
+                            onChange={(e) => {
+                              const nextVal = e.target.value;
+                              setNoteTitleDraft(nextVal);
+                              if (!noteTitleComposingRef.current) {
+                                updateActiveNote({ title: nextVal });
+                              }
+                            }}
+                            onBlur={() => {
+                              if (!noteTitleComposingRef.current && noteTitleDraft !== activeNote.title) {
+                                updateActiveNote({ title: noteTitleDraft });
+                              }
+                              flushPendingNoteSync(activeNote.id);
+                            }}
+                            className="text-xl sm:text-2xl font-bold tracking-tight text-slate-900 dark:text-white bg-transparent focus:outline-none"
+                            placeholder="Tiêu đề ghi chú..."
+                          />
+
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="text-[11px] text-slate-500 dark:text-slate-400 mr-1">
+                              {activeNote.updatedAt} ·
+                            </span>
+                            {activeNote.tags.map((tag) => (
+                              <span
+                                key={tag}
+                                className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-indigo-500/15 dark:bg-indigo-400/20 border border-indigo-300/60 dark:border-indigo-400/30 text-indigo-800 dark:text-indigo-200 text-[11px] font-semibold"
+                              >
+                                {tag}
+                                <button
+                                  onClick={() =>
+                                    updateActiveNote({
+                                      tags: activeNote.tags.filter((t) => t !== tag),
+                                    })
+                                  }
+                                  className="hover:text-rose-500 cursor-pointer"
+                                >
+                                  <X className="w-2.5 h-2.5" />
+                                </button>
+                              </span>
+                            ))}
+                            <form onSubmit={handleAddNoteTag} className="inline-flex items-center">
+                              <input
+                                type="text"
+                                value={newTagInput}
+                                onChange={(e) => setNewTagInput(e.target.value)}
+                                placeholder="+ tag"
+                                className="w-16 focus:w-24 transition-all text-[11px] px-2.5 py-0.5 rounded-full bg-white/55 dark:bg-white/10 border border-white/60 dark:border-white/15 text-slate-800 dark:text-white placeholder:text-slate-500 focus:outline-none"
+                              />
+                            </form>
+                          </div>
+                        </div>
+
+                        {/* Linked Tasks Liquid Glass Bar */}
+                        <div className="relative rounded-2xl bg-white/45 dark:bg-white/5 border border-white/60 dark:border-white/15 p-3 flex flex-col gap-2">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-slate-600 dark:text-slate-300">
+                              <Link2 className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-300" />
+                              Công việc liên kết ({activeNote.linkedTaskIds.length})
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => setLinkPickerOpen((o) => !o)}
+                              className="px-2.5 py-1 rounded-full bg-white/70 hover:bg-white dark:bg-white/10 dark:hover:bg-white/20 border border-white/75 dark:border-white/20 text-[11px] font-semibold text-indigo-700 dark:text-indigo-300 flex items-center gap-1 apple-press cursor-pointer"
+                            >
+                              <Plus className="w-3 h-3" />
+                              Gắn Task
+                            </button>
+                          </div>
+
+                          <div
+                            className={`apple-collapse ${linkPickerOpen ? 'mt-0' : '-mt-2'}`}
+                            data-open={linkPickerOpen ? 'true' : 'false'}
+                            aria-hidden={!linkPickerOpen}
+                          >
+                            <div className="apple-collapse-inner">
+                              <div className="rounded-xl bg-white/80 dark:bg-slate-900/80 backdrop-blur-xl border border-white/75 dark:border-white/20 p-2 flex flex-col gap-1 max-h-48 overflow-y-auto liquid-scroll">
+                                {tasks.filter((t) => !activeNote.linkedTaskIds.includes(t.id)).length === 0 ? (
+                                  <p className="text-[11px] text-slate-500 px-2 py-1">
+                                    Tất cả công việc đã được gắn vào ghi chú này.
+                                  </p>
+                                ) : (
+                                  tasks
+                                    .filter((t) => !activeNote.linkedTaskIds.includes(t.id))
+                                    .slice()
+                                    .sort((a, b) =>
+                                      (a.date || systemTodayKey).localeCompare(b.date || systemTodayKey)
+                                    )
+                                    .map((t) => {
+                                      const taskDateKey = t.date || systemTodayKey;
+                                      const milestone = formatTaskDateMilestone(
+                                        taskDateKey,
+                                        systemTodayKey
+                                      );
+                                      const isTodayTask = taskDateKey === systemTodayKey;
+                                      return (
+                                        <button
+                                          key={t.id}
+                                          type="button"
+                                          onClick={() => {
+                                            toggleNoteLinkedTask(t.id);
+                                            setLinkPickerOpen(false);
+                                          }}
+                                          className="text-left px-2.5 py-1.5 rounded-lg hover:bg-indigo-500/15 text-[11px] font-medium flex items-center justify-between gap-2 cursor-pointer"
+                                        >
+                                          <span
+                                            className={`truncate min-w-0 flex-1 ${t.done ? 'line-through text-slate-400' : ''
+                                              }`}
+                                          >
+                                            {t.title}
+                                          </span>
+                                          <span className="flex items-center gap-1.5 shrink-0">
+                                            <span
+                                              className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-semibold ${isTodayTask
+                                                ? 'bg-indigo-500/15 text-indigo-700 dark:text-indigo-200'
+                                                : 'bg-slate-900/[0.06] dark:bg-white/10 text-slate-600 dark:text-slate-300'
+                                                }`}
+                                            >
+                                              <Calendar className="w-2.5 h-2.5" />
+                                              {milestone.short}
+                                              {t.scheduledHour ? ` · ${t.scheduledHour}` : ''}
+                                            </span>
+                                            <span className="text-[10px] text-slate-400">
+                                              {projectMap[t.projectId]?.name}
+                                            </span>
+                                          </span>
+                                        </button>
+                                      );
+                                    })
                                 )}
                               </div>
                             </div>
                           </div>
-                        </div>
-                      </section>
 
-                      {/* KHỐI TIỆN ÍCH (WIDGETS) Ở CỘT PHẢI */}
-                      <section className="flex flex-col min-w-0 border-t border-white/50 dark:border-white/10 pt-3.5">
-                        <div className="flex items-center justify-between gap-2 shrink-0">
-                          <div className="flex items-center gap-1.5 min-w-0">
-                            <LayoutGrid className="w-4 h-4 text-indigo-600 dark:text-indigo-300 shrink-0" />
-                            <h2 className="text-[13px] font-bold text-slate-900 dark:text-white truncate">
-                              Tiện ích
-                            </h2>
-                            <span className="px-2 py-0.5 rounded-full bg-white/60 dark:bg-white/10 border border-white/70 dark:border-white/15 text-[10px] font-semibold text-slate-600 dark:text-slate-300 shrink-0">
-                              {enabledWidgets.length}/5
+                          {activeNote.linkedTaskIds.length > 0 && (
+                            <div className="flex flex-wrap gap-1.5">
+                              {activeNote.linkedTaskIds.map((tid) => {
+                                const t = tasks.find((item) => item.id === tid);
+                                if (!t) return null;
+                                const taskDateKey = t.date || systemTodayKey;
+                                const milestone = formatTaskDateMilestone(
+                                  taskDateKey,
+                                  systemTodayKey
+                                );
+                                return (
+                                  <div
+                                    key={tid}
+                                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white/70 dark:bg-white/10 border border-white/75 dark:border-white/20 text-[11px] font-medium shadow-2xs max-w-full"
+                                  >
+                                    <button
+                                      type="button"
+                                      onClick={() => toggleTaskDone(t.id)}
+                                      className="cursor-pointer apple-press shrink-0"
+                                    >
+                                      <CheckCircle2
+                                        className={`w-3.5 h-3.5 ${t.done
+                                          ? 'text-emerald-500 animate-apple-pop'
+                                          : 'text-indigo-500 dark:text-indigo-300'
+                                          }`}
+                                      />
+                                    </button>
+                                    <span
+                                      className={`truncate ${t.done ? 'line-through text-slate-400' : ''
+                                        }`}
+                                    >
+                                      {t.title}
+                                    </span>
+                                    <span className="px-1.5 py-0.5 rounded-full bg-indigo-500/10 dark:bg-white/10 text-[9.5px] font-semibold text-indigo-700 dark:text-indigo-200 shrink-0">
+                                      {milestone.short}
+                                      {t.scheduledHour ? ` · ${t.scheduledHour}` : ''}
+                                    </span>
+                                    <button
+                                      type="button"
+                                      onClick={() => toggleNoteLinkedTask(tid)}
+                                      className="text-slate-400 hover:text-rose-500 cursor-pointer shrink-0"
+                                    >
+                                      <X className="w-3 h-3" />
+                                    </button>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          )}
+                        </div>
+
+                        {/* Spacious Writing Canvas */}
+                        <textarea
+                          ref={noteTextareaRef}
+                          value={noteContentDraft}
+                          onCompositionStart={() => {
+                            noteContentComposingRef.current = true;
+                          }}
+                          onCompositionEnd={(e) => {
+                            noteContentComposingRef.current = false;
+                            const nextVal = e.target.value;
+                            setNoteContentDraft(nextVal);
+                            updateActiveNote({ content: nextVal });
+                          }}
+                          onChange={(e) => {
+                            const nextVal = e.target.value;
+                            setNoteContentDraft(nextVal);
+                            if (!noteContentComposingRef.current) {
+                              updateActiveNote({ content: nextVal });
+                            }
+                          }}
+                          onBlur={() => {
+                            if (!noteContentComposingRef.current && noteContentDraft !== activeNote.content) {
+                              updateActiveNote({ content: noteContentDraft });
+                            }
+                            flushPendingNoteSync(activeNote.id);
+                          }}
+                          className="flex-1 min-h-[260px] w-full resize-none bg-transparent text-[13.5px] leading-relaxed text-slate-800 dark:text-slate-200 placeholder:text-slate-400 focus:outline-none"
+                          placeholder="Viết ý tưởng, nhật ký hoặc ghi chú cuộc họp tại đây..."
+                        />
+                      </div>
+                    ) : (
+                      <div
+                        className={`${mobileNoteView === 'list' ? 'hidden md:flex' : 'flex'
+                          } flex-1 min-w-0 p-6 flex-col items-center justify-center text-center gap-3 text-slate-500 dark:text-slate-400`}
+                      >
+                        <FileText className="w-8 h-8 opacity-60" />
+                        <p className="text-xs font-medium">Chưa có ghi chú nào trong tài khoản này.</p>
+                        <button
+                          type="button"
+                          onClick={handleCreateNote}
+                          className="px-4 py-2 rounded-full bg-[#0071E3] text-white text-xs font-semibold cursor-pointer apple-press"
+                        >
+                          + Tạo ghi chú đầu tiên
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* CALENDAR OVERVIEW — DẠNG LỊCH THÁNG TRỰC QUAN */}
+                {activeTab === 'calendar' && (
+                  <div className="flex flex-col gap-4 w-full">
+                    <div className={`rounded-2xl p-4 sm:p-5 flex flex-wrap items-center justify-between gap-3 ${GLASS_CARD}`}>
+                      <div className="flex flex-wrap items-center gap-2.5">
+                        <div className="flex items-center gap-1 rounded-full bg-white/60 dark:bg-white/10 border border-white/75 dark:border-white/15 p-1">
+                          <button
+                            type="button"
+                            onClick={() => setCalendarMonth((m) => shiftMonthKey(m, -1))}
+                            title="Tháng trước"
+                            className="w-7 h-7 rounded-full hover:bg-white dark:hover:bg-white/20 flex items-center justify-center text-slate-700 dark:text-slate-200 cursor-pointer"
+                          >
+                            <ChevronLeft className="w-4 h-4" />
+                          </button>
+                          <span className="px-2.5 text-xs sm:text-sm font-bold text-slate-900 dark:text-white min-w-[116px] text-center">
+                            {formatMonthTitleVi(calendarMonth)}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setCalendarMonth((m) => shiftMonthKey(m, 1))}
+                            title="Tháng sau"
+                            className="w-7 h-7 rounded-full hover:bg-white dark:hover:bg-white/20 flex items-center justify-center text-slate-700 dark:text-slate-200 cursor-pointer"
+                          >
+                            <ChevronRight className="w-4 h-4" />
+                          </button>
+                        </div>
+                        {(selectedDate !== systemTodayKey || calendarMonth !== systemTodayKey.slice(0, 7)) && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSelectedDate(systemTodayKey);
+                              setCalendarMonth(systemTodayKey.slice(0, 7));
+                            }}
+                            className="px-3 py-1.5 rounded-full bg-white/65 hover:bg-white dark:bg-white/10 dark:hover:bg-white/20 border border-white/75 dark:border-white/20 text-[11px] font-semibold text-indigo-700 dark:text-indigo-300 cursor-pointer"
+                          >
+                            Hôm nay
+                          </button>
+                        )}
+                      </div>
+
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => openNewScheduleModal()}
+                          className="px-4 py-2 rounded-full bg-[#0071E3] hover:bg-[#0077ED] text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer shrink-0 shadow-sm apple-press"
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                          Thêm khung giờ
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleSwitchTab('today')}
+                          className="px-4 py-2 rounded-full bg-white/70 hover:bg-white dark:bg-white/10 dark:hover:bg-white/20 border border-white/75 dark:border-white/20 text-xs font-semibold flex items-center gap-1.5 cursor-pointer shrink-0"
+                        >
+                          Tổng quan
+                          <ArrowRight className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Lưới lịch 7 cột (Thứ 2 - Chủ Nhật) */}
+                    <div className={`rounded-2xl p-3 sm:p-4 overflow-x-auto liquid-scroll ${GLASS_CARD}`}>
+                      <div className="min-w-[600px]">
+                        <div className="grid grid-cols-7 gap-1.5 mb-2">
+                          {['T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'CN'].map((dow) => (
+                            <div
+                              key={dow}
+                              className="text-center text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 py-1"
+                            >
+                              {dow}
+                            </div>
+                          ))}
+                        </div>
+                        <div className="grid grid-cols-7 gap-1.5">
+                          {monthGridCells.map((cell) => {
+                            const dayBlocks = [...(scheduleByDate[cell.dateKey] || [])].sort((a, b) =>
+                              String(a.hour || '').localeCompare(String(b.hour || ''))
+                            );
+                            const dayTasksCount = (tasksByDateMap[cell.dateKey] || []).length;
+                            const isTodayCell = cell.dateKey === systemTodayKey;
+                            const isSelectedCell = cell.dateKey === selectedDate;
+                            return (
+                              <div
+                                key={cell.dateKey}
+                                onClick={() => setSelectedDate(cell.dateKey)}
+                                className={`min-h-[96px] rounded-xl p-1.5 border flex flex-col gap-1 cursor-pointer transition-all ${isSelectedCell
+                                  ? 'bg-indigo-500/15 dark:bg-indigo-500/20 border-indigo-400 shadow-xs'
+                                  : isTodayCell
+                                    ? 'bg-white/75 dark:bg-white/15 border-emerald-400/70'
+                                    : cell.inCurrentMonth
+                                      ? 'bg-white/45 hover:bg-white/75 dark:bg-white/[0.04] dark:hover:bg-white/10 border-white/60 dark:border-white/10'
+                                      : 'bg-white/20 dark:bg-white/[0.01] border-white/30 dark:border-white/5 opacity-50'
+                                  }`}
+                              >
+                                <div className="flex items-center justify-between gap-1">
+                                  <span
+                                    className={`w-6 h-6 rounded-full text-[11px] font-bold flex items-center justify-center ${isTodayCell
+                                      ? 'bg-[#0071E3] text-white'
+                                      : isSelectedCell
+                                        ? 'text-indigo-700 dark:text-indigo-200'
+                                        : 'text-slate-700 dark:text-slate-200'
+                                      }`}
+                                  >
+                                    {cell.dayNumber}
+                                  </span>
+                                  {dayTasksCount > 0 && (
+                                    <span className="px-1.5 py-0.5 rounded-full bg-white/70 dark:bg-white/15 text-[9.5px] font-semibold text-slate-600 dark:text-slate-300">
+                                      {dayTasksCount}v
+                                    </span>
+                                  )}
+                                </div>
+
+                                <div className="flex flex-col gap-1 min-w-0">
+                                  {dayBlocks.slice(0, 3).map((b) => {
+                                    const proj = projectMap[b.projectId] || PROJECTS[1];
+                                    const linkedTask = findLinkedTaskForBlock(b);
+                                    const isBlockDone = Boolean(linkedTask?.done);
+                                    return (
+                                      <button
+                                        type="button"
+                                        key={b.id}
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          setSelectedDate(cell.dateKey);
+                                          openEditScheduleModal(b);
+                                        }}
+                                        className={`w-full text-left px-1.5 py-0.5 rounded-md text-[10px] font-semibold truncate cursor-pointer transition-colors ${isBlockDone
+                                          ? 'bg-emerald-500/15 dark:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 border border-emerald-400/40 line-through opacity-75'
+                                          : proj.badgeClass
+                                          }`}
+                                        title={`${b.hour} · ${b.title}${isBlockDone ? ' (Đã xong)' : ''}`}
+                                      >
+                                        {b.hour} {b.title}
+                                      </button>
+                                    );
+                                  })}
+                                  {dayBlocks.length > 3 && (
+                                    <span className="text-[9.5px] font-semibold text-indigo-700 dark:text-indigo-300 px-1">
+                                      +{dayBlocks.length - 3} lịch khác
+                                    </span>
+                                  )}
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3.5">
+                      {PROJECTS.map((p) => {
+                        const count = currentScheduleBlocks.filter(
+                          (b) => b.projectId === p.id
+                        ).length;
+                        return (
+                          <div key={p.id} className={`rounded-2xl p-4 min-w-0 ${GLASS_CARD}`}>
+                            <div className="flex items-center gap-2 text-xs font-semibold text-slate-700 dark:text-slate-200">
+                              <span className={`w-2.5 h-2.5 rounded-full ${p.dotClass}`} />
+                              {p.name}
+                            </div>
+                            <div className="text-2xl font-bold mt-2">{count} khối giờ</div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+          </main>
+
+          {/* THANH KÉO THẢ ĐỘ RỘNG KHU VỰC CHÍNH ↔ LỊCH TRÌNH */}
+          <div
+            role="separator"
+            aria-orientation="vertical"
+            title="Kéo thả để chỉnh độ rộng Lịch trình (nhấn đúp để đặt lại)"
+            onPointerDown={(e) => startResize('schedule', e)}
+            onDoubleClick={() => resetPanelWidth('schedule')}
+            className="hidden lg:flex w-3 shrink-0 items-center justify-center cursor-col-resize group select-none z-20"
+          >
+            <span
+              className={`w-1 rounded-full transition-all duration-200 ${resizingPanel === 'schedule'
+                ? 'h-20 bg-indigo-500 shadow-[0_0_10px_rgba(99,102,241,0.75)]'
+                : 'h-10 bg-slate-400/35 dark:bg-white/20 group-hover:h-16 group-hover:bg-indigo-500/80'
+                }`}
+            />
+          </div>
+
+          {/* CỘT 3: LỊCH TRÌNH (THU GỌN ĐƯỢC) & TIỆN ÍCH (WIDGETS) */}
+          <aside
+            key={isDesktopLg ? 'sched-desktop' : `sched-${activeTab === 'calendar' ? 'cal' : 'day'}`}
+            style={isDesktopLg ? { width: `${scheduleWidth}px` } : undefined}
+            className={`relative z-10 w-full min-w-0 shrink-0 lg:h-full rounded-2xl ${GLASS_PANEL} p-4 ${activeTab === 'today' || activeTab === 'calendar' ? 'flex' : 'hidden lg:flex'
+              } flex-col gap-3 lg:overflow-hidden ${!isDesktopLg && activeTab === 'calendar'
+                ? tabTransitionDir < 0
+                  ? 'animate-apple-page-prev'
+                  : 'animate-apple-page-next'
+                : ''
+              }`}
+          >
+            <div className="liquid-scroll flex-1 min-h-0 overflow-y-auto px-0.5 pr-1 flex flex-col gap-4">
+              {/* KHỐI LỊCH TRÌNH & TIME-BLOCK (CÓ THỂ THU GỌN) */}
+              <section className="flex flex-col min-w-0">
+                <div className="flex items-center justify-between gap-2 shrink-0">
+                  <div className="min-w-0">
+                    <h2 className="text-sm font-bold text-slate-900 dark:text-white truncate">
+                      Lịch trình & Time-block
+                    </h2>
+                    <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400 truncate">
+                      {scheduledHoursCount} khung giờ ·{' '}
+                      {isSelectedToday ? `Hôm nay (${nowTimeHHMM})` : formatShortDateVi(selectedDate)}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => openNewScheduleModal()}
+                      title="Thêm khung giờ bất kỳ"
+                      className="px-2.5 py-1.5 rounded-xl bg-white/65 hover:bg-white/90 dark:bg-white/10 dark:hover:bg-white/20 border border-white/70 dark:border-white/20 flex items-center gap-1 text-[11px] font-semibold text-indigo-700 dark:text-indigo-300 transition-all cursor-pointer apple-press"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>Thêm giờ</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setScheduleOpen((o) => !o)}
+                      title={scheduleOpen ? 'Thu gọn Lịch trình' : 'Mở rộng Lịch trình'}
+                      aria-label={scheduleOpen ? 'Thu gọn Lịch trình' : 'Mở rộng Lịch trình'}
+                      aria-expanded={scheduleOpen}
+                      className="p-1.5 rounded-full bg-white/65 hover:bg-white dark:bg-white/10 dark:hover:bg-white/20 border border-white/75 dark:border-white/20 text-slate-600 dark:text-slate-200 cursor-pointer apple-press"
+                    >
+                      <ChevronDown
+                        className={`w-3.5 h-3.5 apple-chevron ${scheduleOpen ? 'rotate-180' : ''}`}
+                      />
+                    </button>
+                  </div>
+                </div>
+
+                <div
+                  className="apple-collapse"
+                  data-open={scheduleOpen ? 'true' : 'false'}
+                  aria-hidden={!scheduleOpen}
+                >
+                  <div className="apple-collapse-inner">
+                    <div className="flex flex-col gap-2.5 pt-2.5">
+                      {/* Bộ chuyển đổi chế độ xem: Danh sách (Time-block) | Dạng Lịch */}
+                      <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-white/45 dark:bg-white/[0.06] border border-white/65 dark:border-white/15 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => setScheduleViewMode('list')}
+                          className={`py-1 px-2 rounded-lg text-[11px] font-semibold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${scheduleViewMode === 'list'
+                            ? 'bg-white/90 dark:bg-white/20 text-indigo-700 dark:text-white shadow-xs'
+                            : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                            }`}
+                        >
+                          <ListChecks className="w-3.5 h-3.5" />
+                          <span>Danh sách</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setScheduleViewMode('calendar')}
+                          className={`py-1 px-2 rounded-lg text-[11px] font-semibold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${scheduleViewMode === 'calendar'
+                            ? 'bg-white/90 dark:bg-white/20 text-indigo-700 dark:text-white shadow-xs'
+                            : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                            }`}
+                        >
+                          <Calendar className="w-3.5 h-3.5" />
+                          <span>Dạng lịch</span>
+                        </button>
+                      </div>
+
+                      {/* Bộ chọn ngày (khi ở chế độ Danh sách) hoặc Điều hướng Tháng (khi ở Dạng lịch) */}
+                      {scheduleViewMode === 'list' ? (
+                        <div className="flex items-center gap-1.5 p-1 rounded-xl bg-white/45 dark:bg-white/[0.06] border border-white/65 dark:border-white/15 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => setSelectedDate((d) => shiftDateKey(d, -1))}
+                            title="Ngày trước"
+                            className="w-7 h-7 rounded-lg hover:bg-white/75 dark:hover:bg-white/15 flex items-center justify-center text-slate-600 dark:text-slate-300 cursor-pointer shrink-0"
+                          >
+                            <ChevronLeft className="w-4 h-4" />
+                          </button>
+
+                          <DateInput
+                            align="center"
+                            value={selectedDate}
+                            onChange={(e) => {
+                              if (e.target.value) setSelectedDate(e.target.value);
+                            }}
+                            aria-label="Chọn ngày xem lịch trình"
+                            className="flex-1 min-w-0 py-1 px-1.5 rounded-lg hover:bg-white/60 dark:hover:bg-white/10 text-[11.5px] font-semibold text-slate-800 dark:text-slate-100 transition-colors cursor-pointer"
+                          />
+
+                          <button
+                            type="button"
+                            onClick={() => setSelectedDate((d) => shiftDateKey(d, 1))}
+                            title="Ngày sau"
+                            className="w-7 h-7 rounded-lg hover:bg-white/75 dark:hover:bg-white/15 flex items-center justify-center text-slate-600 dark:text-slate-300 cursor-pointer shrink-0"
+                          >
+                            <ChevronRight className="w-4 h-4" />
+                          </button>
+
+                          {!isSelectedToday && (
+                            <button
+                              type="button"
+                              onClick={() => setSelectedDate(systemTodayKey)}
+                              className="px-2 py-1 rounded-lg bg-[#0071E3] text-white text-[10px] font-semibold cursor-pointer shrink-0"
+                            >
+                              Hôm nay
+                            </button>
+                          )}
+                        </div>
+                      ) : (
+                        <div className="flex items-center justify-between gap-1.5 p-1 rounded-xl bg-white/45 dark:bg-white/[0.06] border border-white/65 dark:border-white/15 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => setCalendarMonth((m) => shiftMonthKey(m, -1))}
+                            title="Tháng trước"
+                            className="w-7 h-7 rounded-lg hover:bg-white/75 dark:hover:bg-white/15 flex items-center justify-center text-slate-600 dark:text-slate-300 cursor-pointer shrink-0"
+                          >
+                            <ChevronLeft className="w-4 h-4" />
+                          </button>
+
+                          <span className="text-[12px] font-bold text-slate-800 dark:text-slate-100 truncate">
+                            {formatMonthTitleVi(calendarMonth)}
+                          </span>
+
+                          <div className="flex items-center gap-1 shrink-0">
+                            {!isSelectedToday && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setSelectedDate(systemTodayKey);
+                                  setCalendarMonth(systemTodayKey.slice(0, 7));
+                                }}
+                                className="px-2 py-1 rounded-lg bg-[#0071E3] text-white text-[10px] font-semibold cursor-pointer"
+                              >
+                                Hôm nay
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => setCalendarMonth((m) => shiftMonthKey(m, 1))}
+                              title="Tháng sau"
+                              className="w-7 h-7 rounded-lg hover:bg-white/75 dark:hover:bg-white/15 flex items-center justify-center text-slate-600 dark:text-slate-300 cursor-pointer shrink-0"
+                            >
+                              <ChevronRight className="w-4 h-4" />
+                            </button>
+                          </div>
+                        </div>
+                      )}
+
+                      <div className="flex flex-col gap-2 min-w-0">
+                        {scheduleViewMode === 'calendar' && (
+                          <div className="rounded-2xl bg-white/45 dark:bg-white/[0.05] border border-white/65 dark:border-white/15 p-2.5 flex flex-col gap-1.5 shrink-0 animate-apple-tab">
+                            <div className="grid grid-cols-7 gap-1">
+                              {['T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'CN'].map((dow) => (
+                                <div
+                                  key={dow}
+                                  className="text-center text-[10px] font-bold text-slate-500 dark:text-slate-400 py-0.5"
+                                >
+                                  {dow}
+                                </div>
+                              ))}
+                            </div>
+                            <div className="grid grid-cols-7 gap-1">
+                              {monthGridCells.map((cell) => {
+                                const dayBlocks = scheduleByDate[cell.dateKey] || [];
+                                const dayTaskCount = (tasksByDateMap[cell.dateKey] || []).length;
+                                const isTodayCell = cell.dateKey === systemTodayKey;
+                                const isSelectedCell = cell.dateKey === selectedDate;
+                                return (
+                                  <button
+                                    type="button"
+                                    key={cell.dateKey}
+                                    onClick={() => setSelectedDate(cell.dateKey)}
+                                    title={`${formatDateDDMMYYYY(cell.dateKey)}${dayBlocks.length ? ` · ${dayBlocks.length} lịch` : ''}${dayTaskCount ? ` · ${dayTaskCount} việc` : ''}`}
+                                    className={`h-9 rounded-lg flex flex-col items-center justify-center gap-0.5 border text-[11px] font-semibold transition-all cursor-pointer ${isSelectedCell
+                                      ? 'bg-[#0071E3] text-white border-[#0071E3] shadow-xs'
+                                      : isTodayCell
+                                        ? 'bg-indigo-500/15 dark:bg-indigo-400/20 text-indigo-700 dark:text-indigo-200 border-indigo-400/60'
+                                        : cell.inCurrentMonth
+                                          ? 'bg-white/45 hover:bg-white/80 dark:bg-white/[0.04] dark:hover:bg-white/15 text-slate-800 dark:text-slate-100 border-white/55 dark:border-white/10'
+                                          : 'bg-transparent text-slate-400 dark:text-slate-500 border-transparent opacity-45'
+                                      }`}
+                                  >
+                                    <span className="leading-none">{cell.dayNumber}</span>
+                                    {(dayBlocks.length > 0 || dayTaskCount > 0) && (
+                                      <span className="flex items-center gap-0.5">
+                                        {dayBlocks.slice(0, 3).map((b, idx) => {
+                                          const isBlockDone = Boolean(findLinkedTaskForBlock(b)?.done);
+                                          return (
+                                            <span
+                                              key={b.id || idx}
+                                              className={`w-1 h-1 rounded-full ${isSelectedCell
+                                                ? isBlockDone
+                                                  ? 'bg-emerald-200'
+                                                  : 'bg-white'
+                                                : isBlockDone
+                                                  ? 'bg-emerald-500'
+                                                  : (projectMap[b.projectId] || PROJECTS[1]).dotClass.split(' ')[0]
+                                                }`}
+                                            />
+                                          );
+                                        })}
+                                        {dayBlocks.length === 0 && dayTaskCount > 0 && (
+                                          <span
+                                            className={`w-1 h-1 rounded-full ${isSelectedCell ? 'bg-white/80' : 'bg-slate-400'
+                                              }`}
+                                          />
+                                        )}
+                                      </span>
+                                    )}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        )}
+
+                        {scheduleViewMode === 'calendar' && (
+                          <div className="flex items-center justify-between gap-2 px-1 pt-1 shrink-0">
+                            <span className="text-[11px] font-bold text-slate-700 dark:text-slate-200 truncate">
+                              {formatTaskDateMilestone(selectedDate, systemTodayKey).title}
+                            </span>
+                            <span className="text-[10.5px] font-semibold text-indigo-700 dark:text-indigo-300 shrink-0">
+                              {scheduledHoursCount} khung giờ
                             </span>
                           </div>
-
-                          <div className="flex items-center gap-1.5 shrink-0">
+                        )}
+                        {currentScheduleBlocks.length === 0 ? (
+                          <div className="min-h-[140px] rounded-2xl border border-dashed border-white/75 dark:border-white/20 bg-white/25 dark:bg-white/[0.03] p-4 flex flex-col items-center justify-center text-center gap-2.5">
+                            <div className="w-10 h-10 rounded-2xl bg-indigo-500/15 text-indigo-600 dark:text-indigo-300 flex items-center justify-center">
+                              <Clock className="w-5 h-5" />
+                            </div>
+                            <div>
+                              <p className="text-xs font-bold text-slate-800 dark:text-slate-100">
+                                Chưa có lịch trình cho ngày này
+                              </p>
+                              <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1 leading-relaxed">
+                                Khung giờ hoàn toàn tự do — bạn có thể thêm bất kỳ giờ nào (ví dụ 06:15, 13:40, 21:30).
+                              </p>
+                            </div>
                             <button
                               type="button"
-                              onClick={() => setWidgetPickerOpen((o) => !o)}
-                              aria-expanded={widgetPickerOpen}
-                              className={`px-2.5 py-1 rounded-full border text-[11px] font-semibold flex items-center gap-1 transition-all cursor-pointer apple-press ${widgetPickerOpen
-                                ? 'bg-indigo-600 text-white border-indigo-500'
-                                : 'bg-white/65 hover:bg-white dark:bg-white/10 dark:hover:bg-white/20 border-white/75 dark:border-white/20 text-slate-700 dark:text-slate-200'
-                                }`}
+                              onClick={() => openNewScheduleModal()}
+                              className="px-3.5 py-2 rounded-full bg-[#0071E3] hover:bg-[#0077ED] text-white text-xs font-semibold flex items-center gap-1.5 apple-press cursor-pointer shadow-sm"
                             >
-                              <SlidersHorizontal className="w-3 h-3" />
-                              <span>Tùy chỉnh</span>
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setWidgetsOpen((o) => !o)}
-                              title={widgetsOpen ? 'Thu gọn Tiện ích' : 'Mở rộng Tiện ích'}
-                              aria-label={widgetsOpen ? 'Thu gọn Tiện ích' : 'Mở rộng Tiện ích'}
-                              aria-expanded={widgetsOpen}
-                              className="p-1.5 rounded-full bg-white/65 hover:bg-white dark:bg-white/10 dark:hover:bg-white/20 border border-white/75 dark:border-white/20 text-slate-600 dark:text-slate-200 cursor-pointer apple-press"
-                            >
-                              <ChevronDown
-                                className={`w-3.5 h-3.5 apple-chevron ${widgetsOpen ? 'rotate-180' : ''}`}
-                              />
+                              <Plus className="w-3.5 h-3.5" />
+                              Thêm khung giờ đầu tiên
                             </button>
                           </div>
-                        </div>
+                        ) : (
+                          (() => {
+                            let nowInserted = false;
+                            const items = [];
+                            currentScheduleBlocks.forEach((block) => {
+                              const blockMins = timeToMinutes(block.hour);
+                              if (isSelectedToday && !nowInserted && blockMins > nowMinutes) {
+                                nowInserted = true;
+                                items.push(
+                                  <div key="now-marker" className="flex items-center gap-2 py-0.5">
+                                    <span className="font-mono-timer text-[10px] font-bold text-rose-500 w-11 shrink-0">
+                                      {nowTimeHHMM}
+                                    </span>
+                                    <div className="flex-1 h-[1.5px] bg-gradient-to-r from-rose-500 to-transparent relative">
+                                      <span className="absolute -left-1 -top-[3px] w-2 h-2 rounded-full bg-rose-500 shadow-[0_0_8px_rgba(244,63,94,0.8)]" />
+                                    </div>
+                                    <span className="text-[10px] font-semibold text-rose-500 shrink-0">
+                                      Bây giờ
+                                    </span>
+                                  </div>
+                                );
+                              }
+                              const proj = projectMap[block.projectId] || PROJECTS[1];
+                              const linkedTask = findLinkedTaskForBlock(block);
+                              const isBlockDone = Boolean(linkedTask?.done);
+                              items.push(
+                                <div key={block.id} className="flex items-start gap-2.5 min-w-0">
+                                  <span
+                                    className={`font-mono-timer text-[11px] font-semibold w-11 pt-2.5 shrink-0 transition-colors ${isBlockDone
+                                      ? 'text-emerald-600/80 dark:text-emerald-400/80 line-through opacity-75'
+                                      : 'text-slate-600 dark:text-slate-300'
+                                      }`}
+                                  >
+                                    {block.hour}
+                                  </span>
 
-                        <div
-                          className="apple-collapse"
-                          data-open={widgetPickerOpen ? 'true' : 'false'}
-                          aria-hidden={!widgetPickerOpen}
-                        >
-                          <div className="apple-collapse-inner">
-                            <div className="pt-2.5">
-                              <div className="flex flex-wrap items-center gap-1.5 p-2.5 rounded-2xl bg-white/55 dark:bg-white/[0.06] border border-white/70 dark:border-white/15">
-                                {[
-                                  { id: 'media', label: 'Media thiết bị' },
-                                  { id: 'stats', label: 'Thống kê' },
-                                  { id: 'hydration', label: 'Uống nước' },
-                                  { id: 'scratch', label: 'Nháp nhanh' },
-                                  { id: 'links', label: 'Truy cập web' },
-                                ].map((w) => {
-                                  const active = enabledWidgets.includes(w.id);
+                                  <div
+                                    onClick={() => openEditScheduleModal(block)}
+                                    className={`group flex-1 min-w-0 rounded-xl backdrop-blur-xl px-3 py-2 flex items-start justify-between gap-2 transition-all duration-300 hover:-translate-y-0.5 cursor-pointer ${isBlockDone
+                                      ? 'bg-emerald-500/12 dark:bg-emerald-500/15 border border-emerald-400/45 dark:border-emerald-400/30 text-slate-600 dark:text-slate-300 opacity-80'
+                                      : proj.blockClass
+                                      }`}
+                                  >
+                                    <div className="flex items-start gap-2 min-w-0 flex-1">
+                                      {linkedTask && (
+                                        <button
+                                          type="button"
+                                          onClick={(e) => {
+                                            e.stopPropagation();
+                                            toggleTaskDone(linkedTask.id);
+                                          }}
+                                          aria-label={isBlockDone ? 'Đánh dấu chưa xong' : 'Đánh dấu hoàn thành'}
+                                          title={isBlockDone ? 'Đánh dấu chưa xong' : 'Đánh dấu hoàn thành'}
+                                          className={`mt-0.5 w-4 h-4 rounded-full border flex items-center justify-center shrink-0 transition-all cursor-pointer apple-press ${isBlockDone
+                                            ? 'bg-emerald-500 border-emerald-400 text-white shadow-[0_0_8px_rgba(16,185,129,0.45)] animate-apple-pop'
+                                            : 'border-current/35 bg-white/45 dark:bg-white/10 hover:border-emerald-500'
+                                            }`}
+                                        >
+                                          {isBlockDone && <Check className="w-2.5 h-2.5" strokeWidth={3} />}
+                                        </button>
+                                      )}
+                                      <div className="min-w-0 flex-1">
+                                        <p
+                                          className={`text-xs font-semibold leading-snug break-words whitespace-normal [overflow-wrap:anywhere] transition-colors ${isBlockDone ? 'line-through text-slate-500 dark:text-slate-400' : ''
+                                            }`}
+                                        >
+                                          {block.title}
+                                        </p>
+                                        <p
+                                          className={`text-[10px] font-medium mt-0.5 break-words ${isBlockDone
+                                            ? 'text-emerald-700/85 dark:text-emerald-300/85'
+                                            : proj.metaClass
+                                            }`}
+                                        >
+                                          {block.hour} · {proj.name}
+                                          {isBlockDone ? ' · Đã xong' : ''}
+                                        </p>
+                                      </div>
+                                    </div>
+                                    <div className="flex items-center gap-0.5 shrink-0">
+                                      <button
+                                        type="button"
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          openEditScheduleModal(block);
+                                        }}
+                                        title="Sửa khung giờ"
+                                        className="opacity-80 sm:opacity-0 sm:group-hover:opacity-100 p-1 rounded-lg hover:bg-white/40 dark:hover:bg-white/15 transition-opacity cursor-pointer"
+                                      >
+                                        <Pencil className="w-3 h-3" />
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          handleRemoveScheduleBlock(block.id, block.date || selectedDate);
+                                        }}
+                                        title="Xóa khỏi lịch"
+                                        className="opacity-80 sm:opacity-0 sm:group-hover:opacity-100 p-1 rounded-lg hover:bg-rose-500/20 text-rose-600 dark:text-rose-300 transition-opacity cursor-pointer"
+                                      >
+                                        <Trash2 className="w-3 h-3" />
+                                      </button>
+                                    </div>
+                                  </div>
+                                </div>
+                              );
+                            });
+                            if (isSelectedToday && !nowInserted) {
+                              items.push(
+                                <div key="now-marker-end" className="flex items-center gap-2 py-0.5">
+                                  <span className="font-mono-timer text-[10px] font-bold text-rose-500 w-11 shrink-0">
+                                    {nowTimeHHMM}
+                                  </span>
+                                  <div className="flex-1 h-[1.5px] bg-gradient-to-r from-rose-500 to-transparent relative">
+                                    <span className="absolute -left-1 -top-[3px] w-2 h-2 rounded-full bg-rose-500 shadow-[0_0_8px_rgba(244,63,94,0.8)]" />
+                                  </div>
+                                  <span className="text-[10px] font-semibold text-rose-500 shrink-0">
+                                    Bây giờ
+                                  </span>
+                                </div>
+                              );
+                            }
+                            return items;
+                          })()
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </section>
+
+              {/* KHỐI TIỆN ÍCH (WIDGETS) Ở CỘT PHẢI */}
+              <section className="flex flex-col min-w-0 border-t border-white/50 dark:border-white/10 pt-3.5">
+                <div className="flex items-center justify-between gap-2 shrink-0">
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <LayoutGrid className="w-4 h-4 text-indigo-600 dark:text-indigo-300 shrink-0" />
+                    <h2 className="text-[13px] font-bold text-slate-900 dark:text-white truncate">
+                      Tiện ích
+                    </h2>
+                    <span className="px-2 py-0.5 rounded-full bg-white/60 dark:bg-white/10 border border-white/70 dark:border-white/15 text-[10px] font-semibold text-slate-600 dark:text-slate-300 shrink-0">
+                      {enabledWidgets.length}/5
+                    </span>
+                  </div>
+
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => setWidgetPickerOpen((o) => !o)}
+                      aria-expanded={widgetPickerOpen}
+                      className={`px-2.5 py-1 rounded-full border text-[11px] font-semibold flex items-center gap-1 transition-all cursor-pointer apple-press ${widgetPickerOpen
+                        ? 'bg-indigo-600 text-white border-indigo-500'
+                        : 'bg-white/65 hover:bg-white dark:bg-white/10 dark:hover:bg-white/20 border-white/75 dark:border-white/20 text-slate-700 dark:text-slate-200'
+                        }`}
+                    >
+                      <SlidersHorizontal className="w-3 h-3" />
+                      <span>Tùy chỉnh</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setWidgetsOpen((o) => !o)}
+                      title={widgetsOpen ? 'Thu gọn Tiện ích' : 'Mở rộng Tiện ích'}
+                      aria-label={widgetsOpen ? 'Thu gọn Tiện ích' : 'Mở rộng Tiện ích'}
+                      aria-expanded={widgetsOpen}
+                      className="p-1.5 rounded-full bg-white/65 hover:bg-white dark:bg-white/10 dark:hover:bg-white/20 border border-white/75 dark:border-white/20 text-slate-600 dark:text-slate-200 cursor-pointer apple-press"
+                    >
+                      <ChevronDown
+                        className={`w-3.5 h-3.5 apple-chevron ${widgetsOpen ? 'rotate-180' : ''}`}
+                      />
+                    </button>
+                  </div>
+                </div>
+
+                <div
+                  className="apple-collapse"
+                  data-open={widgetPickerOpen ? 'true' : 'false'}
+                  aria-hidden={!widgetPickerOpen}
+                >
+                  <div className="apple-collapse-inner">
+                    <div className="pt-2.5">
+                      <div className="flex flex-wrap items-center gap-1.5 p-2.5 rounded-2xl bg-white/55 dark:bg-white/[0.06] border border-white/70 dark:border-white/15">
+                        {[
+                          { id: 'media', label: 'Media thiết bị' },
+                          { id: 'stats', label: 'Thống kê' },
+                          { id: 'hydration', label: 'Uống nước' },
+                          { id: 'scratch', label: 'Nháp nhanh' },
+                          { id: 'links', label: 'Truy cập web' },
+                        ].map((w) => {
+                          const active = enabledWidgets.includes(w.id);
+                          return (
+                            <button
+                              type="button"
+                              key={w.id}
+                              onClick={() => toggleWidget(w.id)}
+                              className={`px-2.5 py-1 rounded-full text-[10.5px] font-semibold border transition-all cursor-pointer flex items-center gap-1 apple-press ${active
+                                ? 'bg-indigo-600 text-white border-indigo-500 shadow-2xs'
+                                : 'bg-white/60 hover:bg-white dark:bg-white/10 dark:hover:bg-white/20 border-white/65 dark:border-white/15 text-slate-600 dark:text-slate-300'
+                                }`}
+                            >
+                              {active && <Check className="w-3 h-3" />}
+                              <span>{w.label}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                <div
+                  className="apple-collapse"
+                  data-open={widgetsOpen && enabledWidgets.length > 0 ? 'true' : 'false'}
+                  aria-hidden={!(widgetsOpen && enabledWidgets.length > 0)}
+                >
+                  <div className="apple-collapse-inner">
+                    {enabledWidgets.length > 0 && (
+                      <div className="grid grid-cols-1 gap-3 min-w-0 pt-2.5 pb-1 px-0.5 -mx-0.5">
+                        {/* WIDGET 1: REALTIME DEVICE MEDIA (HIỆN ĐẠI KIỂU APPLE MUSIC / SPOTIFY) */}
+                        {enabledWidgets.includes('media') && (
+                          <div
+                            className={`relative overflow-hidden rounded-3xl p-3.5 min-w-0 flex flex-col gap-3 ${GLASS_CARD}`}
+                          >
+                            {/* Phông nền mờ động lấy màu theo ảnh bìa bài hát */}
+                            {deviceMedia.active && deviceMedia.artworkDataUrl && (
+                              <div
+                                aria-hidden="true"
+                                className="pointer-events-none absolute -inset-4 bg-cover bg-center opacity-25 dark:opacity-30 blur-2xl scale-125 transition-all duration-700"
+                                style={{ backgroundImage: `url("${deviceMedia.artworkDataUrl}")` }}
+                              />
+                            )}
+
+                            <div className="relative z-10 flex items-center justify-between gap-2 min-w-0">
+                              <div className="flex items-center gap-1.5 min-w-0">
+                                <span
+                                  className={`w-2 h-2 rounded-full shrink-0 ${deviceMedia.active && deviceMedia.status === 'Playing'
+                                    ? 'bg-emerald-500 animate-pulse shadow-[0_0_8px_rgba(16,185,129,0.85)]'
+                                    : 'bg-slate-400'
+                                    }`}
+                                />
+                                <span className="text-[11px] font-bold tracking-tight text-slate-800 dark:text-slate-100 truncate">
+                                  Media thiết bị
+                                </span>
+                                {deviceMedia.active && deviceMedia.app && (
+                                  <span className="px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-400/30 text-emerald-700 dark:text-emerald-300 text-[9.5px] font-bold truncate max-w-[90px]">
+                                    {deviceMedia.app}
+                                  </span>
+                                )}
+                                {isUsingRemoteApi() && mediaBridgeUrl && (
+                                  <span
+                                    title={`Đang kết nối nhạc từ máy Windows: ${mediaBridgeUrl}`}
+                                    className="px-1.5 py-0.5 rounded-full bg-sky-500/15 border border-sky-400/30 text-sky-700 dark:text-sky-300 text-[9px] font-bold shrink-0"
+                                  >
+                                    Windows
+                                  </span>
+                                )}
+                              </div>
+
+                              <div className="flex items-center gap-1 shrink-0">
+                                {deviceMedia.active && (
+                                  <button
+                                    type="button"
+                                    onClick={() => setLyricsOpen((o) => !o)}
+                                    title="Hiển thị lời bài hát"
+                                    className={`px-2 py-0.5 rounded-full text-[10px] font-semibold flex items-center gap-1 border cursor-pointer transition-all ${lyricsOpen
+                                      ? 'bg-[#0071E3] text-white border-[#0071E3] shadow-2xs'
+                                      : 'bg-white/65 hover:bg-white dark:bg-white/10 dark:hover:bg-white/20 border-white/70 dark:border-white/15 text-slate-700 dark:text-slate-200'
+                                      }`}
+                                  >
+                                    <AlignLeft className="w-2.5 h-2.5" />
+                                    <span>Lời</span>
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() => setMediaFullscreen(true)}
+                                  title="Mở Media toàn màn hình"
+                                  aria-label="Mở Media toàn màn hình"
+                                  className="p-1.5 rounded-full bg-white/65 hover:bg-white dark:bg-white/10 dark:hover:bg-white/20 border border-white/70 dark:border-white/15 text-slate-700 dark:text-slate-200 cursor-pointer transition-all apple-press"
+                                >
+                                  <Maximize2 className="w-3 h-3" />
+                                </button>
+                              </div>
+                            </div>
+
+                            {deviceMedia.active ? (
+                              <div className="relative z-10 flex flex-col gap-2.5 min-w-0">
+                                {/* Cover Art + Title + Artist */}
+                                <div className="flex items-center gap-3 min-w-0">
+                                  <div className="relative shrink-0">
+                                    {deviceMedia.artworkDataUrl ? (
+                                      <img
+                                        src={deviceMedia.artworkDataUrl}
+                                        alt={deviceMedia.title || 'Album art'}
+                                        className="w-14 h-14 rounded-2xl object-cover shadow-[0_8px_20px_rgba(15,23,42,0.2)] border border-white/65 dark:border-white/20"
+                                      />
+                                    ) : (
+                                      <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-emerald-500 via-teal-500 to-indigo-600 text-white flex items-center justify-center shadow-[0_8px_20px_rgba(16,185,129,0.28)] border border-white/40">
+                                        <Music className="w-6 h-6" />
+                                      </div>
+                                    )}
+                                    {deviceMedia.status === 'Playing' && (
+                                      <span
+                                        aria-hidden="true"
+                                        className="absolute -bottom-1 -right-1 px-1.5 py-0.5 rounded-full bg-emerald-500 text-white text-[8px] font-bold tracking-wider shadow-sm flex items-end gap-0.5 h-4"
+                                      >
+                                        <span className="w-0.5 h-2 bg-white rounded-full animate-pulse" />
+                                        <span className="w-0.5 h-3 bg-white rounded-full animate-pulse" />
+                                        <span className="w-0.5 h-1.5 bg-white rounded-full animate-pulse" />
+                                      </span>
+                                    )}
+                                  </div>
+
+                                  <div className="min-w-0 flex-1">
+                                    <p className="text-[12.5px] font-bold leading-snug text-slate-900 dark:text-white break-words [overflow-wrap:anywhere] line-clamp-2">
+                                      {deviceMedia.title || 'Đang phát trên thiết bị'}
+                                    </p>
+                                    <p className="text-[11px] font-medium text-slate-600 dark:text-slate-300 truncate mt-0.5">
+                                      {deviceMedia.artist || deviceMedia.album || 'Thiết bị hệ thống'}
+                                    </p>
+                                  </div>
+                                </div>
+
+                                {/* Thanh timeline bài hát tối giản, kéo thả tua đến mốc bất kỳ */}
+                                {mediaDisplayEndSec > 0 ? (
+                                  <div className="flex flex-col gap-1">
+                                    <div className="relative h-4 flex items-center group/seek">
+                                      <div className="w-full h-1.5 rounded-full bg-slate-900/12 dark:bg-white/15 overflow-hidden">
+                                        <div
+                                          className="h-full rounded-full bg-slate-800 dark:bg-white/90 transition-[width] duration-150"
+                                          style={{ width: `${mediaDisplayPercent.toFixed(1)}%` }}
+                                        />
+                                      </div>
+                                      <div
+                                        aria-hidden="true"
+                                        className="pointer-events-none absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-3 h-3 rounded-full bg-slate-900 dark:bg-white shadow-sm opacity-0 group-hover/seek:opacity-100 transition-opacity"
+                                        style={{ left: `${mediaDisplayPercent.toFixed(1)}%` }}
+                                      />
+                                      <input
+                                        type="range"
+                                        min={0}
+                                        max={mediaDisplayEndSec}
+                                        step={1}
+                                        value={mediaDisplayPosSec}
+                                        aria-label="Tua thời gian bài hát"
+                                        onPointerDown={() => {
+                                          mediaSeekingRef.current = true;
+                                        }}
+                                        onChange={(e) => {
+                                          const nextSec = Number(e.target.value);
+                                          if (mediaSeekingRef.current) {
+                                            setMediaSeekPos(nextSec);
+                                          } else {
+                                            handleMediaSeekCommit(nextSec);
+                                          }
+                                        }}
+                                        onPointerUp={(e) => handleMediaSeekCommit(e.currentTarget.value)}
+                                        onTouchEnd={(e) => handleMediaSeekCommit(e.currentTarget.value)}
+                                        className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
+                                      />
+                                    </div>
+                                    <div className="flex items-center justify-between text-[10px] font-mono-timer font-semibold text-slate-500 dark:text-slate-400">
+                                      <span>{formatDurationMMSS(mediaDisplayPosSec)}</span>
+                                      <span>{formatDurationMMSS(mediaDisplayEndSec)}</span>
+                                    </div>
+                                  </div>
+                                ) : (
+                                  <div className="text-[10px] font-mono-timer font-semibold text-slate-500 dark:text-slate-400">
+                                    {formatDurationMMSS(mediaDisplayPosSec)}
+                                  </div>
+                                )}
+
+                                {/* Điều khiển phát nhạc + Thanh chỉnh âm lượng + Lời bài hát */}
+                                <div className="flex flex-col">
+                                  <div className="flex items-center justify-between gap-2 pt-0.5">
+                                    <div className="flex items-center gap-1.5">
+                                      <button
+                                        type="button"
+                                        disabled={mediaControlBusy}
+                                        onClick={() => handleDeviceMediaControl('prev')}
+                                        title="Bài trước"
+                                        className="w-7 h-7 rounded-full bg-white/70 hover:bg-white dark:bg-white/10 dark:hover:bg-white/20 border border-white/75 dark:border-white/15 text-slate-700 dark:text-slate-200 flex items-center justify-center cursor-pointer apple-press"
+                                      >
+                                        <SkipBack className="w-3.5 h-3.5" />
+                                      </button>
+                                      <button
+                                        type="button"
+                                        disabled={mediaControlBusy}
+                                        onClick={() => handleDeviceMediaControl('toggle')}
+                                        title={deviceMedia.status === 'Playing' ? 'Tạm dừng' : 'Phát'}
+                                        className="w-8 h-8 rounded-full bg-[#0071E3] hover:bg-[#0077ED] text-white flex items-center justify-center shadow-[0_4px_14px_rgba(0,113,227,0.35)] cursor-pointer apple-press"
+                                      >
+                                        {deviceMedia.status === 'Playing' ? (
+                                          <Pause className="w-3.5 h-3.5" />
+                                        ) : (
+                                          <Play className="w-3.5 h-3.5" />
+                                        )}
+                                      </button>
+                                      <button
+                                        type="button"
+                                        disabled={mediaControlBusy}
+                                        onClick={() => handleDeviceMediaControl('next')}
+                                        title="Bài tiếp theo"
+                                        className="w-7 h-7 rounded-full bg-white/70 hover:bg-white dark:bg-white/10 dark:hover:bg-white/20 border border-white/75 dark:border-white/15 text-slate-700 dark:text-slate-200 flex items-center justify-center cursor-pointer apple-press"
+                                      >
+                                        <SkipForward className="w-3.5 h-3.5" />
+                                      </button>
+                                    </div>
+
+                                    {/* Thanh chỉnh âm lượng hệ thống */}
+                                    <div className="flex items-center gap-1.5 flex-1 min-w-0 max-w-[148px] px-2 py-1 rounded-full bg-white/60 dark:bg-white/10 border border-white/70 dark:border-white/15">
+                                      <button
+                                        type="button"
+                                        onClick={handleToggleMute}
+                                        title={deviceMedia.muted ? 'Bật âm thanh' : 'Tắt tiếng'}
+                                        className="text-slate-600 dark:text-slate-300 hover:text-indigo-600 cursor-pointer shrink-0"
+                                      >
+                                        {deviceMedia.muted || (deviceMedia.volume ?? 50) === 0 ? (
+                                          <VolumeX className="w-3.5 h-3.5 text-rose-500" />
+                                        ) : (
+                                          <Volume2 className="w-3.5 h-3.5" />
+                                        )}
+                                      </button>
+                                      <input
+                                        type="range"
+                                        min={0}
+                                        max={100}
+                                        value={deviceMedia.muted ? 0 : deviceMedia.volume ?? 50}
+                                        onPointerDown={() => {
+                                          mediaVolumeDraggingRef.current = true;
+                                        }}
+                                        onChange={(e) => handleVolumeChange(e.target.value)}
+                                        aria-label="Âm lượng thiết bị"
+                                        className="w-0 flex-1 min-w-0 accent-[#0071E3] h-1 cursor-pointer"
+                                      />
+                                      <span className="text-[9.5px] font-mono-timer font-bold text-slate-600 dark:text-slate-300 w-6 text-right shrink-0">
+                                        {deviceMedia.muted ? 0 : deviceMedia.volume ?? 50}%
+                                      </span>
+                                    </div>
+                                  </div>
+
+                                  {/* Khung hiển thị Lời bài hát (Lyrics) */}
+                                  <div
+                                    className="apple-collapse"
+                                    data-open={lyricsOpen ? 'true' : 'false'}
+                                    aria-hidden={!lyricsOpen}
+                                  >
+                                    <div className="apple-collapse-inner">
+                                      <div className="pt-2.5">
+                                        <div className="rounded-2xl bg-white/65 dark:bg-slate-900/65 backdrop-blur-xl border border-white/75 dark:border-white/15 p-2.5 flex flex-col gap-1.5">
+                                          <div className="flex items-center justify-between gap-2 pb-1 border-b border-white/50 dark:border-white/10">
+                                            <span className="text-[10.5px] font-bold text-indigo-700 dark:text-indigo-300 flex items-center gap-1 min-w-0 truncate">
+                                              <AlignLeft className="w-3 h-3 shrink-0" />
+                                              <span className="truncate">
+                                                Lời bài hát {lyricsState.source ? `· ${lyricsState.source}` : ''}
+                                              </span>
+                                            </span>
+                                            <div className="flex items-center gap-1.5 shrink-0">
+                                              {lyricsAutoFocusPaused &&
+                                                lyricsState.syncedLines.length > 0 &&
+                                                activeLyricIdx >= 0 && (
+                                                  <button
+                                                    type="button"
+                                                    onClick={resumeLyricsAutoFocus}
+                                                    className="px-2 py-0.5 rounded-full bg-indigo-500/15 hover:bg-indigo-500/25 text-indigo-700 dark:text-indigo-200 text-[9.5px] font-semibold cursor-pointer apple-press"
+                                                  >
+                                                    Focus
+                                                  </button>
+                                                )}
+                                              <button
+                                                type="button"
+                                                onClick={() => setLyricsOpen(false)}
+                                                className="text-slate-400 hover:text-slate-700 dark:hover:text-white cursor-pointer apple-press"
+                                              >
+                                                <X className="w-3 h-3" />
+                                              </button>
+                                            </div>
+                                          </div>
+
+                                          {renderLyricsStage({
+                                            compact: true,
+                                            containerRef: compactLyricsContainerRef,
+                                            activeLineRef: compactActiveLyricRef,
+                                          })}
+                                        </div>
+                                      </div>
+                                    </div>
+                                  </div>
+                                </div>
+                              </div>
+                            ) : deviceMedia.supported === false ? (
+                              <div className="relative z-10">{renderMediaBridgeBox({ compact: true })}</div>
+                            ) : (
+                              <div className="relative z-10 flex flex-col gap-2.5">
+                                <div className="flex items-center gap-2.5 py-0.5 min-w-0">
+                                  <div className="w-11 h-11 rounded-2xl bg-gradient-to-br from-indigo-500/20 to-sky-500/20 border border-white/70 dark:border-white/15 flex items-center justify-center text-indigo-600 dark:text-indigo-300 shrink-0">
+                                    <Music className="w-5 h-5" />
+                                  </div>
+                                  <div className="min-w-0 flex-1">
+                                    <p className="text-xs font-bold text-slate-800 dark:text-slate-100">
+                                      Chưa phát media trên thiết bị
+                                    </p>
+                                    <p className="text-[10.5px] text-slate-500 dark:text-slate-400 break-words mt-0.5">
+                                      Mở Spotify hoặc YouTube trên máy để hiện bài hát, lời nhạc và chỉnh âm lượng.
+                                    </p>
+                                  </div>
+                                </div>
+                                {/* Thanh âm lượng hệ thống ngay cả khi idle */}
+                                <div className="flex items-center gap-2 px-2.5 py-1.5 rounded-full bg-white/55 dark:bg-white/10 border border-white/70 dark:border-white/15">
+                                  <button
+                                    type="button"
+                                    onClick={handleToggleMute}
+                                    title={deviceMedia.muted ? 'Bật âm thanh' : 'Tắt tiếng'}
+                                    className="text-slate-600 dark:text-slate-300 hover:text-indigo-600 cursor-pointer shrink-0"
+                                  >
+                                    {deviceMedia.muted || (deviceMedia.volume ?? 50) === 0 ? (
+                                      <VolumeX className="w-3.5 h-3.5 text-rose-500" />
+                                    ) : (
+                                      <Volume2 className="w-3.5 h-3.5" />
+                                    )}
+                                  </button>
+                                  <input
+                                    type="range"
+                                    min={0}
+                                    max={100}
+                                    value={deviceMedia.muted ? 0 : deviceMedia.volume ?? 50}
+                                    onPointerDown={() => {
+                                      mediaVolumeDraggingRef.current = true;
+                                    }}
+                                    onChange={(e) => handleVolumeChange(e.target.value)}
+                                    aria-label="Âm lượng thiết bị"
+                                    className="w-0 flex-1 min-w-0 accent-[#0071E3] h-1 cursor-pointer"
+                                  />
+                                  <span className="text-[10px] font-mono-timer font-bold text-slate-600 dark:text-slate-300 w-7 text-right shrink-0">
+                                    {deviceMedia.muted ? 0 : deviceMedia.volume ?? 50}%
+                                  </span>
+                                </div>
+                              </div>
+                            )}
+                          </div>
+                        )}
+
+                        {/* WIDGET 2: THỐNG KÊ NĂNG SUẤT HIỆN ĐẠI (VÒNG TIẾN ĐỘ + BENTO TILES) */}
+                        {enabledWidgets.includes('stats') && (() => {
+                          const dayTasks = tasksByDateMap[selectedDate] || [];
+                          const doneCount = dayTasks.filter((t) => t.done).length;
+                          const pct = dayTasks.length > 0 ? Math.round((doneCount / dayTasks.length) * 100) : 0;
+                          const r = 15;
+                          const circ = 2 * Math.PI * r;
+                          const offset = circ - (pct / 100) * circ;
+                          return (
+                            <div className={`rounded-3xl p-3.5 min-w-0 flex flex-col gap-3 ${GLASS_CARD}`}>
+                              <div className="flex items-center justify-between gap-2">
+                                <div className="flex items-center gap-2 min-w-0">
+                                  <div className="w-7 h-7 rounded-xl bg-indigo-500/15 text-indigo-600 dark:text-indigo-300 flex items-center justify-center shrink-0">
+                                    <BarChart3 className="w-3.5 h-3.5" />
+                                  </div>
+                                  <div className="min-w-0">
+                                    <div className="text-[11.5px] font-bold text-slate-800 dark:text-slate-100 truncate">
+                                      Hiệu suất {formatTaskDateMilestone(selectedDate, systemTodayKey).short}
+                                    </div>
+                                    <div className="text-[10px] text-slate-500 dark:text-slate-400">
+                                      {dayTasks.length > 0 ? `${doneCount}/${dayTasks.length} công việc xong` : 'Sẵn sàng bứt tốc'}
+                                    </div>
+                                  </div>
+                                </div>
+
+                                <div className="relative w-10 h-10 shrink-0 flex items-center justify-center">
+                                  <svg className="w-10 h-10 -rotate-90" viewBox="0 0 38 38">
+                                    <circle
+                                      cx="19"
+                                      cy="19"
+                                      r={r}
+                                      fill="none"
+                                      stroke="currentColor"
+                                      strokeWidth="3.5"
+                                      className="text-slate-900/10 dark:text-white/15"
+                                    />
+                                    <circle
+                                      cx="19"
+                                      cy="19"
+                                      r={r}
+                                      fill="none"
+                                      stroke="currentColor"
+                                      strokeWidth="3.5"
+                                      strokeLinecap="round"
+                                      strokeDasharray={circ}
+                                      strokeDashoffset={offset}
+                                      className="text-indigo-500 transition-all duration-500"
+                                    />
+                                  </svg>
+                                  <span className="absolute text-[9.5px] font-bold text-slate-800 dark:text-white">
+                                    {pct}%
+                                  </span>
+                                </div>
+                              </div>
+
+                              <div className="grid grid-cols-3 gap-2">
+                                <div className="rounded-2xl bg-gradient-to-b from-white/70 to-white/40 dark:from-white/10 dark:to-white/[0.04] border border-white/70 dark:border-white/10 p-2 text-center">
+                                  <div className="text-sm font-bold text-indigo-700 dark:text-indigo-300">
+                                    {doneCount}/{dayTasks.length}
+                                  </div>
+                                  <div className="text-[10px] font-medium text-slate-500 dark:text-slate-400">
+                                    Công việc
+                                  </div>
+                                </div>
+                                <div className="rounded-2xl bg-gradient-to-b from-white/70 to-white/40 dark:from-white/10 dark:to-white/[0.04] border border-white/70 dark:border-white/10 p-2 text-center">
+                                  <div className="text-sm font-bold text-emerald-700 dark:text-emerald-300">
+                                    {scheduledHoursCount}
+                                  </div>
+                                  <div className="text-[10px] font-medium text-slate-500 dark:text-slate-400">
+                                    Khung giờ
+                                  </div>
+                                </div>
+                                <div className="rounded-2xl bg-gradient-to-b from-white/70 to-white/40 dark:from-white/10 dark:to-white/[0.04] border border-white/70 dark:border-white/10 p-2 text-center">
+                                  <div className="text-sm font-bold text-rose-600 dark:text-rose-300">
+                                    {top3DoneCount}/{currentGoals.length}
+                                  </div>
+                                  <div className="text-[10px] font-medium text-slate-500 dark:text-slate-400">
+                                    Mục tiêu
+                                  </div>
+                                </div>
+                              </div>
+                            </div>
+                          );
+                        })()}
+
+                        {/* WIDGET 3: UỐNG NƯỚC HIỆN ĐẠI (THANH MỰC NƯỚC + CAPSULES) */}
+                        {enabledWidgets.includes('hydration') && (() => {
+                          const cups = waterByDate[systemTodayKey] || 0;
+                          const ml = cups * 250;
+                          const waterPct = Math.min(100, Math.round((cups / 8) * 100));
+                          return (
+                            <div className={`rounded-3xl p-3.5 min-w-0 flex flex-col gap-2.5 ${GLASS_CARD}`}>
+                              <div className="flex items-center justify-between gap-2">
+                                <div className="flex items-center gap-2 min-w-0">
+                                  <div className="w-7 h-7 rounded-xl bg-sky-500/15 text-sky-500 flex items-center justify-center shrink-0">
+                                    <Droplets className="w-3.5 h-3.5" />
+                                  </div>
+                                  <div className="min-w-0">
+                                    <div className="text-[11.5px] font-bold text-slate-800 dark:text-slate-100 truncate">
+                                      Uống nước hôm nay
+                                    </div>
+                                    <div className="text-[10px] font-semibold text-sky-600 dark:text-sky-300">
+                                      {ml} / 2000 ml ({waterPct}%)
+                                    </div>
+                                  </div>
+                                </div>
+
+                                <div className="flex items-center gap-1 shrink-0">
+                                  <button
+                                    type="button"
+                                    onClick={() => updateWaterCount(-1)}
+                                    title="Giảm 1 ly"
+                                    className="w-7 h-7 rounded-full bg-white/70 hover:bg-white dark:bg-white/10 dark:hover:bg-white/20 border border-white/75 dark:border-white/15 flex items-center justify-center cursor-pointer apple-press"
+                                  >
+                                    <Minus className="w-3 h-3" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => updateWaterCount(1)}
+                                    title="Thêm 1 ly (+250ml)"
+                                    className="w-7 h-7 rounded-full bg-gradient-to-b from-sky-400 to-sky-600 hover:from-sky-500 hover:to-sky-700 text-white flex items-center justify-center shadow-sm cursor-pointer apple-press"
+                                  >
+                                    <Plus className="w-3.5 h-3.5" />
+                                  </button>
+                                </div>
+                              </div>
+
+                              <div className="h-2 w-full rounded-full bg-sky-500/10 dark:bg-white/10 overflow-hidden">
+                                <div
+                                  className="h-full rounded-full bg-gradient-to-r from-sky-400 via-cyan-400 to-blue-500 transition-all duration-300"
+                                  style={{ width: `${waterPct}%` }}
+                                />
+                              </div>
+
+                              <div className="grid grid-cols-8 gap-1">
+                                {Array.from({ length: 8 }, (_, idx) => {
+                                  const filled = idx < cups;
                                   return (
                                     <button
                                       type="button"
-                                      key={w.id}
-                                      onClick={() => toggleWidget(w.id)}
-                                      className={`px-2.5 py-1 rounded-full text-[10.5px] font-semibold border transition-all cursor-pointer flex items-center gap-1 apple-press ${active
-                                        ? 'bg-indigo-600 text-white border-indigo-500 shadow-2xs'
-                                        : 'bg-white/60 hover:bg-white dark:bg-white/10 dark:hover:bg-white/20 border-white/65 dark:border-white/15 text-slate-600 dark:text-slate-300'
+                                      key={idx}
+                                      onClick={() =>
+                                        setWaterByDate((prev) => ({
+                                          ...prev,
+                                          [systemTodayKey]: idx + 1,
+                                        }))
+                                      }
+                                      className={`h-5 rounded-lg border transition-all cursor-pointer ${filled
+                                        ? 'bg-gradient-to-b from-sky-400 to-sky-500 border-sky-300 shadow-[0_2px_8px_rgba(14,165,233,0.4)]'
+                                        : 'bg-white/45 dark:bg-white/5 border-white/65 dark:border-white/15 hover:bg-sky-500/20'
                                         }`}
-                                    >
-                                      {active && <Check className="w-3 h-3" />}
-                                      <span>{w.label}</span>
-                                    </button>
+                                      title={`${(idx + 1) * 250}ml`}
+                                    />
                                   );
                                 })}
                               </div>
                             </div>
+                          );
+                        })()}
+
+                        {/* WIDGET 4: NHÁP NHANH HIỆN ĐẠI */}
+                        {enabledWidgets.includes('scratch') && (
+                          <div className={`rounded-3xl p-3.5 min-w-0 flex flex-col gap-2.5 ${GLASS_CARD}`}>
+                            <div className="flex items-center justify-between gap-2">
+                              <div className="flex items-center gap-2 min-w-0">
+                                <div className="w-7 h-7 rounded-xl bg-amber-500/15 text-amber-500 flex items-center justify-center shrink-0">
+                                  <FileText className="w-3.5 h-3.5" />
+                                </div>
+                                <span className="text-[11.5px] font-bold text-slate-800 dark:text-slate-100 truncate">
+                                  Nháp nhanh
+                                </span>
+                              </div>
+                              <div className="flex items-center gap-1 shrink-0">
+                                <button
+                                  type="button"
+                                  disabled={!quickScratch.trim()}
+                                  onClick={handleScratchToTask}
+                                  className="px-2.5 py-1 rounded-full bg-white/70 hover:bg-white disabled:opacity-40 dark:bg-white/10 dark:hover:bg-white/20 border border-white/75 dark:border-white/15 text-[10px] font-semibold text-indigo-700 dark:text-indigo-300 cursor-pointer apple-press"
+                                >
+                                  + Việc
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={!quickScratch.trim()}
+                                  onClick={handleScratchToNote}
+                                  className="px-2.5 py-1 rounded-full bg-[#0071E3] hover:bg-[#0077ED] disabled:opacity-40 text-white text-[10px] font-semibold cursor-pointer shadow-2xs apple-press"
+                                >
+                                  Lưu Ghi chú
+                                </button>
+                              </div>
+                            </div>
+
+                            <textarea
+                              rows={2}
+                              value={quickScratch}
+                              onChange={(e) => setQuickScratch(e.target.value)}
+                              placeholder="Ghi vội ý tưởng hoặc đầu việc rồi lưu nhanh..."
+                              className="w-full resize-none rounded-2xl bg-white/55 dark:bg-white/[0.06] border border-white/70 dark:border-white/15 px-3 py-2 text-xs text-slate-800 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:border-indigo-400"
+                            />
                           </div>
-                        </div>
+                        )}
 
-                        <div
-                          className="apple-collapse"
-                          data-open={widgetsOpen && enabledWidgets.length > 0 ? 'true' : 'false'}
-                          aria-hidden={!(widgetsOpen && enabledWidgets.length > 0)}
-                        >
-                          <div className="apple-collapse-inner">
-                            {enabledWidgets.length > 0 && (
-                              <div className="grid grid-cols-1 gap-3 min-w-0 pt-2.5 pb-1 px-0.5 -mx-0.5">
-                                {/* WIDGET 1: REALTIME DEVICE MEDIA (HIỆN ĐẠI KIỂU APPLE MUSIC / SPOTIFY) */}
-                                {enabledWidgets.includes('media') && (
-                                  <div
-                                    className={`relative overflow-hidden rounded-3xl p-3.5 min-w-0 flex flex-col gap-3 ${GLASS_CARD}`}
-                                  >
-                                    {/* Phông nền mờ động lấy màu theo ảnh bìa bài hát */}
-                                    {deviceMedia.active && deviceMedia.artworkDataUrl && (
-                                      <div
-                                        aria-hidden="true"
-                                        className="pointer-events-none absolute -inset-4 bg-cover bg-center opacity-25 dark:opacity-30 blur-2xl scale-125 transition-all duration-700"
-                                        style={{ backgroundImage: `url("${deviceMedia.artworkDataUrl}")` }}
-                                      />
-                                    )}
+                        {/* WIDGET 5: TRUY CẬP NHANH TRANG WEB LƯU SẴN */}
+                        {enabledWidgets.includes('links') && (
+                          <div className={`rounded-3xl p-3.5 min-w-0 flex flex-col gap-2.5 ${GLASS_CARD}`}>
+                            <div className="flex items-center justify-between gap-2">
+                              <div className="flex items-center gap-2 min-w-0">
+                                <div className="w-7 h-7 rounded-xl bg-emerald-500/15 text-emerald-600 dark:text-emerald-300 flex items-center justify-center shrink-0">
+                                  <Globe className="w-3.5 h-3.5" />
+                                </div>
+                                <div className="min-w-0">
+                                  <span className="text-[11.5px] font-bold text-slate-800 dark:text-slate-100 truncate block">
+                                    Truy cập web nhanh
+                                  </span>
+                                </div>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => setQuickLinkAddOpen((o) => !o)}
+                                aria-expanded={quickLinkAddOpen}
+                                className={`px-2.5 py-1 rounded-full border text-[10px] font-semibold flex items-center gap-1 transition-all cursor-pointer apple-press shrink-0 ${quickLinkAddOpen
+                                  ? 'bg-indigo-600 text-white border-indigo-500'
+                                  : 'bg-white/70 hover:bg-white dark:bg-white/10 dark:hover:bg-white/20 border-white/75 dark:border-white/15 text-indigo-700 dark:text-indigo-300'
+                                  }`}
+                              >
+                                <Plus
+                                  className={`w-3 h-3 apple-chevron ${quickLinkAddOpen ? 'rotate-45' : ''}`}
+                                />
+                                <span>{quickLinkAddOpen ? 'Đóng' : 'Thêm web'}</span>
+                              </button>
+                            </div>
 
-                                    <div className="relative z-10 flex items-center justify-between gap-2 min-w-0">
-                                      <div className="flex items-center gap-1.5 min-w-0">
-                                        <span
-                                          className={`w-2 h-2 rounded-full shrink-0 ${deviceMedia.active && deviceMedia.status === 'Playing'
-                                            ? 'bg-emerald-500 animate-pulse shadow-[0_0_8px_rgba(16,185,129,0.85)]'
-                                            : 'bg-slate-400'
-                                            }`}
-                                        />
-                                        <span className="text-[11px] font-bold tracking-tight text-slate-800 dark:text-slate-100 truncate">
-                                          Media thiết bị
-                                        </span>
-                                        {deviceMedia.active && deviceMedia.app && (
-                                          <span className="px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-400/30 text-emerald-700 dark:text-emerald-300 text-[9.5px] font-bold truncate max-w-[90px]">
-                                            {deviceMedia.app}
-                                          </span>
-                                        )}
-                                        {isUsingRemoteApi() && mediaBridgeUrl && (
-                                          <span
-                                            title={`Đang kết nối Local Media Bridge: ${mediaBridgeUrl}`}
-                                            className="px-1.5 py-0.5 rounded-full bg-sky-500/15 border border-sky-400/30 text-sky-700 dark:text-sky-300 text-[9px] font-bold shrink-0"
-                                          >
-                                            Bridge
-                                          </span>
-                                        )}
-                                      </div>
-
-                                      <div className="flex items-center gap-1 shrink-0">
-                                        {deviceMedia.active && (
-                                          <button
-                                            type="button"
-                                            onClick={() => setLyricsOpen((o) => !o)}
-                                            title="Hiển thị lời bài hát"
-                                            className={`px-2 py-0.5 rounded-full text-[10px] font-semibold flex items-center gap-1 border cursor-pointer transition-all ${lyricsOpen
-                                              ? 'bg-[#0071E3] text-white border-[#0071E3] shadow-2xs'
-                                              : 'bg-white/65 hover:bg-white dark:bg-white/10 dark:hover:bg-white/20 border-white/70 dark:border-white/15 text-slate-700 dark:text-slate-200'
-                                              }`}
-                                          >
-                                            <AlignLeft className="w-2.5 h-2.5" />
-                                            <span>Lời</span>
-                                          </button>
-                                        )}
-                                        <button
-                                          type="button"
-                                          onClick={() => setMediaFullscreen(true)}
-                                          title="Mở Media toàn màn hình"
-                                          aria-label="Mở Media toàn màn hình"
-                                          className="p-1.5 rounded-full bg-white/65 hover:bg-white dark:bg-white/10 dark:hover:bg-white/20 border border-white/70 dark:border-white/15 text-slate-700 dark:text-slate-200 cursor-pointer transition-all apple-press"
-                                        >
-                                          <Maximize2 className="w-3 h-3" />
-                                        </button>
-                                      </div>
-                                    </div>
-
-                                    {deviceMedia.active ? (
-                                      <div className="relative z-10 flex flex-col gap-2.5 min-w-0">
-                                        {/* Cover Art + Title + Artist */}
-                                        <div className="flex items-center gap-3 min-w-0">
-                                          <div className="relative shrink-0">
-                                            {deviceMedia.artworkDataUrl ? (
-                                              <img
-                                                src={deviceMedia.artworkDataUrl}
-                                                alt={deviceMedia.title || 'Album art'}
-                                                className="w-14 h-14 rounded-2xl object-cover shadow-[0_8px_20px_rgba(15,23,42,0.2)] border border-white/65 dark:border-white/20"
-                                              />
-                                            ) : (
-                                              <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-emerald-500 via-teal-500 to-indigo-600 text-white flex items-center justify-center shadow-[0_8px_20px_rgba(16,185,129,0.28)] border border-white/40">
-                                                <Music className="w-6 h-6" />
-                                              </div>
-                                            )}
-                                            {deviceMedia.status === 'Playing' && (
-                                              <span
-                                                aria-hidden="true"
-                                                className="absolute -bottom-1 -right-1 px-1.5 py-0.5 rounded-full bg-emerald-500 text-white text-[8px] font-bold tracking-wider shadow-sm flex items-end gap-0.5 h-4"
-                                              >
-                                                <span className="w-0.5 h-2 bg-white rounded-full animate-pulse" />
-                                                <span className="w-0.5 h-3 bg-white rounded-full animate-pulse" />
-                                                <span className="w-0.5 h-1.5 bg-white rounded-full animate-pulse" />
-                                              </span>
-                                            )}
-                                          </div>
-
-                                          <div className="min-w-0 flex-1">
-                                            <p className="text-[12.5px] font-bold leading-snug text-slate-900 dark:text-white break-words [overflow-wrap:anywhere] line-clamp-2">
-                                              {deviceMedia.title || 'Đang phát trên thiết bị'}
-                                            </p>
-                                            <p className="text-[11px] font-medium text-slate-600 dark:text-slate-300 truncate mt-0.5">
-                                              {deviceMedia.artist || deviceMedia.album || 'Thiết bị hệ thống'}
-                                            </p>
-                                          </div>
-                                        </div>
-
-                                        {/* Thanh timeline bài hát tối giản, kéo thả tua đến mốc bất kỳ */}
-                                        {mediaDisplayEndSec > 0 ? (
-                                          <div className="flex flex-col gap-1">
-                                            <div className="relative h-4 flex items-center group/seek">
-                                              <div className="w-full h-1.5 rounded-full bg-slate-900/12 dark:bg-white/15 overflow-hidden">
-                                                <div
-                                                  className="h-full rounded-full bg-slate-800 dark:bg-white/90 transition-[width] duration-150"
-                                                  style={{ width: `${mediaDisplayPercent.toFixed(1)}%` }}
-                                                />
-                                              </div>
-                                              <div
-                                                aria-hidden="true"
-                                                className="pointer-events-none absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-3 h-3 rounded-full bg-slate-900 dark:bg-white shadow-sm opacity-0 group-hover/seek:opacity-100 transition-opacity"
-                                                style={{ left: `${mediaDisplayPercent.toFixed(1)}%` }}
-                                              />
-                                              <input
-                                                type="range"
-                                                min={0}
-                                                max={mediaDisplayEndSec}
-                                                step={1}
-                                                value={mediaDisplayPosSec}
-                                                aria-label="Tua thời gian bài hát"
-                                                onPointerDown={() => {
-                                                  mediaSeekingRef.current = true;
-                                                }}
-                                                onChange={(e) => {
-                                                  const nextSec = Number(e.target.value);
-                                                  if (mediaSeekingRef.current) {
-                                                    setMediaSeekPos(nextSec);
-                                                  } else {
-                                                    handleMediaSeekCommit(nextSec);
-                                                  }
-                                                }}
-                                                onPointerUp={(e) => handleMediaSeekCommit(e.currentTarget.value)}
-                                                onTouchEnd={(e) => handleMediaSeekCommit(e.currentTarget.value)}
-                                                className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
-                                              />
-                                            </div>
-                                            <div className="flex items-center justify-between text-[10px] font-mono-timer font-semibold text-slate-500 dark:text-slate-400">
-                                              <span>{formatDurationMMSS(mediaDisplayPosSec)}</span>
-                                              <span>{formatDurationMMSS(mediaDisplayEndSec)}</span>
-                                            </div>
-                                          </div>
-                                        ) : (
-                                          <div className="text-[10px] font-mono-timer font-semibold text-slate-500 dark:text-slate-400">
-                                            {formatDurationMMSS(mediaDisplayPosSec)}
-                                          </div>
-                                        )}
-
-                                        {/* Điều khiển phát nhạc + Thanh chỉnh âm lượng + Lời bài hát */}
-                                        <div className="flex flex-col">
-                                          <div className="flex items-center justify-between gap-2 pt-0.5">
-                                            <div className="flex items-center gap-1.5">
-                                              <button
-                                                type="button"
-                                                disabled={mediaControlBusy}
-                                                onClick={() => handleDeviceMediaControl('prev')}
-                                                title="Bài trước"
-                                                className="w-7 h-7 rounded-full bg-white/70 hover:bg-white dark:bg-white/10 dark:hover:bg-white/20 border border-white/75 dark:border-white/15 text-slate-700 dark:text-slate-200 flex items-center justify-center cursor-pointer apple-press"
-                                              >
-                                                <SkipBack className="w-3.5 h-3.5" />
-                                              </button>
-                                              <button
-                                                type="button"
-                                                disabled={mediaControlBusy}
-                                                onClick={() => handleDeviceMediaControl('toggle')}
-                                                title={deviceMedia.status === 'Playing' ? 'Tạm dừng' : 'Phát'}
-                                                className="w-8 h-8 rounded-full bg-[#0071E3] hover:bg-[#0077ED] text-white flex items-center justify-center shadow-[0_4px_14px_rgba(0,113,227,0.35)] cursor-pointer apple-press"
-                                              >
-                                                {deviceMedia.status === 'Playing' ? (
-                                                  <Pause className="w-3.5 h-3.5" />
-                                                ) : (
-                                                  <Play className="w-3.5 h-3.5" />
-                                                )}
-                                              </button>
-                                              <button
-                                                type="button"
-                                                disabled={mediaControlBusy}
-                                                onClick={() => handleDeviceMediaControl('next')}
-                                                title="Bài tiếp theo"
-                                                className="w-7 h-7 rounded-full bg-white/70 hover:bg-white dark:bg-white/10 dark:hover:bg-white/20 border border-white/75 dark:border-white/15 text-slate-700 dark:text-slate-200 flex items-center justify-center cursor-pointer apple-press"
-                                              >
-                                                <SkipForward className="w-3.5 h-3.5" />
-                                              </button>
-                                            </div>
-
-                                            {/* Thanh chỉnh âm lượng hệ thống */}
-                                            <div className="flex items-center gap-1.5 flex-1 min-w-0 max-w-[148px] px-2 py-1 rounded-full bg-white/60 dark:bg-white/10 border border-white/70 dark:border-white/15">
-                                              <button
-                                                type="button"
-                                                onClick={handleToggleMute}
-                                                title={deviceMedia.muted ? 'Bật âm thanh' : 'Tắt tiếng'}
-                                                className="text-slate-600 dark:text-slate-300 hover:text-indigo-600 cursor-pointer shrink-0"
-                                              >
-                                                {deviceMedia.muted || (deviceMedia.volume ?? 50) === 0 ? (
-                                                  <VolumeX className="w-3.5 h-3.5 text-rose-500" />
-                                                ) : (
-                                                  <Volume2 className="w-3.5 h-3.5" />
-                                                )}
-                                              </button>
-                                              <input
-                                                type="range"
-                                                min={0}
-                                                max={100}
-                                                value={deviceMedia.muted ? 0 : deviceMedia.volume ?? 50}
-                                                onPointerDown={() => {
-                                                  mediaVolumeDraggingRef.current = true;
-                                                }}
-                                                onChange={(e) => handleVolumeChange(e.target.value)}
-                                                aria-label="Âm lượng thiết bị"
-                                                className="w-0 flex-1 min-w-0 accent-[#0071E3] h-1 cursor-pointer"
-                                              />
-                                              <span className="text-[9.5px] font-mono-timer font-bold text-slate-600 dark:text-slate-300 w-6 text-right shrink-0">
-                                                {deviceMedia.muted ? 0 : deviceMedia.volume ?? 50}%
-                                              </span>
-                                            </div>
-                                          </div>
-
-                                          {/* Khung hiển thị Lời bài hát (Lyrics) */}
-                                          <div
-                                            className="apple-collapse"
-                                            data-open={lyricsOpen ? 'true' : 'false'}
-                                            aria-hidden={!lyricsOpen}
-                                          >
-                                            <div className="apple-collapse-inner">
-                                              <div className="pt-2.5">
-                                                <div className="rounded-2xl bg-white/65 dark:bg-slate-900/65 backdrop-blur-xl border border-white/75 dark:border-white/15 p-2.5 flex flex-col gap-1.5">
-                                                  <div className="flex items-center justify-between gap-2 pb-1 border-b border-white/50 dark:border-white/10">
-                                                    <span className="text-[10.5px] font-bold text-indigo-700 dark:text-indigo-300 flex items-center gap-1 min-w-0 truncate">
-                                                      <AlignLeft className="w-3 h-3 shrink-0" />
-                                                      <span className="truncate">
-                                                        Lời bài hát {lyricsState.source ? `· ${lyricsState.source}` : ''}
-                                                      </span>
-                                                    </span>
-                                                    <div className="flex items-center gap-1.5 shrink-0">
-                                                      {lyricsAutoFocusPaused &&
-                                                        lyricsState.syncedLines.length > 0 &&
-                                                        activeLyricIdx >= 0 && (
-                                                          <button
-                                                            type="button"
-                                                            onClick={resumeLyricsAutoFocus}
-                                                            className="px-2 py-0.5 rounded-full bg-indigo-500/15 hover:bg-indigo-500/25 text-indigo-700 dark:text-indigo-200 text-[9.5px] font-semibold cursor-pointer apple-press"
-                                                          >
-                                                            Focus
-                                                          </button>
-                                                        )}
-                                                      <button
-                                                        type="button"
-                                                        onClick={() => setLyricsOpen(false)}
-                                                        className="text-slate-400 hover:text-slate-700 dark:hover:text-white cursor-pointer apple-press"
-                                                      >
-                                                        <X className="w-3 h-3" />
-                                                      </button>
-                                                    </div>
-                                                  </div>
-
-                                                  {renderLyricsStage({
-                                                    compact: true,
-                                                    containerRef: compactLyricsContainerRef,
-                                                    activeLineRef: compactActiveLyricRef,
-                                                  })}
-                                                </div>
-                                              </div>
-                                            </div>
-                                          </div>
-                                        </div>
-                                      </div>
-                                    ) : deviceMedia.supported === false ? (
-                                      <div className="relative z-10">{renderMediaBridgeBox({ compact: true })}</div>
-                                    ) : (
-                                      <div className="relative z-10 flex flex-col gap-2.5">
-                                        <div className="flex items-center gap-2.5 py-0.5 min-w-0">
-                                          <div className="w-11 h-11 rounded-2xl bg-gradient-to-br from-indigo-500/20 to-sky-500/20 border border-white/70 dark:border-white/15 flex items-center justify-center text-indigo-600 dark:text-indigo-300 shrink-0">
-                                            <Music className="w-5 h-5" />
-                                          </div>
-                                          <div className="min-w-0 flex-1">
-                                            <p className="text-xs font-bold text-slate-800 dark:text-slate-100">
-                                              Chưa phát media trên thiết bị
-                                            </p>
-                                            <p className="text-[10.5px] text-slate-500 dark:text-slate-400 break-words mt-0.5">
-                                              Mở Spotify / YouTube để xem ảnh bìa, lời bài hát và đồng bộ realtime.
-                                            </p>
-                                          </div>
-                                        </div>
-                                        {/* Thanh âm lượng hệ thống ngay cả khi idle */}
-                                        <div className="flex items-center gap-2 px-2.5 py-1.5 rounded-full bg-white/55 dark:bg-white/10 border border-white/70 dark:border-white/15">
-                                          <button
-                                            type="button"
-                                            onClick={handleToggleMute}
-                                            title={deviceMedia.muted ? 'Bật âm thanh' : 'Tắt tiếng'}
-                                            className="text-slate-600 dark:text-slate-300 hover:text-indigo-600 cursor-pointer shrink-0"
-                                          >
-                                            {deviceMedia.muted || (deviceMedia.volume ?? 50) === 0 ? (
-                                              <VolumeX className="w-3.5 h-3.5 text-rose-500" />
-                                            ) : (
-                                              <Volume2 className="w-3.5 h-3.5" />
-                                            )}
-                                          </button>
-                                          <input
-                                            type="range"
-                                            min={0}
-                                            max={100}
-                                            value={deviceMedia.muted ? 0 : deviceMedia.volume ?? 50}
-                                            onPointerDown={() => {
-                                              mediaVolumeDraggingRef.current = true;
-                                            }}
-                                            onChange={(e) => handleVolumeChange(e.target.value)}
-                                            aria-label="Âm lượng thiết bị"
-                                            className="w-0 flex-1 min-w-0 accent-[#0071E3] h-1 cursor-pointer"
-                                          />
-                                          <span className="text-[10px] font-mono-timer font-bold text-slate-600 dark:text-slate-300 w-7 text-right shrink-0">
-                                            {deviceMedia.muted ? 0 : deviceMedia.volume ?? 50}%
-                                          </span>
-                                        </div>
-                                      </div>
-                                    )}
-                                  </div>
-                                )}
-
-                                {/* WIDGET 2: THỐNG KÊ NĂNG SUẤT HIỆN ĐẠI (VÒNG TIẾN ĐỘ + BENTO TILES) */}
-                                {enabledWidgets.includes('stats') && (() => {
-                                  const dayTasks = tasksByDateMap[selectedDate] || [];
-                                  const doneCount = dayTasks.filter((t) => t.done).length;
-                                  const pct = dayTasks.length > 0 ? Math.round((doneCount / dayTasks.length) * 100) : 0;
-                                  const r = 15;
-                                  const circ = 2 * Math.PI * r;
-                                  const offset = circ - (pct / 100) * circ;
-                                  return (
-                                    <div className={`rounded-3xl p-3.5 min-w-0 flex flex-col gap-3 ${GLASS_CARD}`}>
-                                      <div className="flex items-center justify-between gap-2">
-                                        <div className="flex items-center gap-2 min-w-0">
-                                          <div className="w-7 h-7 rounded-xl bg-indigo-500/15 text-indigo-600 dark:text-indigo-300 flex items-center justify-center shrink-0">
-                                            <BarChart3 className="w-3.5 h-3.5" />
-                                          </div>
-                                          <div className="min-w-0">
-                                            <div className="text-[11.5px] font-bold text-slate-800 dark:text-slate-100 truncate">
-                                              Hiệu suất {formatTaskDateMilestone(selectedDate, systemTodayKey).short}
-                                            </div>
-                                            <div className="text-[10px] text-slate-500 dark:text-slate-400">
-                                              {dayTasks.length > 0 ? `${doneCount}/${dayTasks.length} công việc xong` : 'Sẵn sàng bứt tốc'}
-                                            </div>
-                                          </div>
-                                        </div>
-
-                                        <div className="relative w-10 h-10 shrink-0 flex items-center justify-center">
-                                          <svg className="w-10 h-10 -rotate-90" viewBox="0 0 38 38">
-                                            <circle
-                                              cx="19"
-                                              cy="19"
-                                              r={r}
-                                              fill="none"
-                                              stroke="currentColor"
-                                              strokeWidth="3.5"
-                                              className="text-slate-900/10 dark:text-white/15"
-                                            />
-                                            <circle
-                                              cx="19"
-                                              cy="19"
-                                              r={r}
-                                              fill="none"
-                                              stroke="currentColor"
-                                              strokeWidth="3.5"
-                                              strokeLinecap="round"
-                                              strokeDasharray={circ}
-                                              strokeDashoffset={offset}
-                                              className="text-indigo-500 transition-all duration-500"
-                                            />
-                                          </svg>
-                                          <span className="absolute text-[9.5px] font-bold text-slate-800 dark:text-white">
-                                            {pct}%
-                                          </span>
-                                        </div>
-                                      </div>
-
-                                      <div className="grid grid-cols-3 gap-2">
-                                        <div className="rounded-2xl bg-gradient-to-b from-white/70 to-white/40 dark:from-white/10 dark:to-white/[0.04] border border-white/70 dark:border-white/10 p-2 text-center">
-                                          <div className="text-sm font-bold text-indigo-700 dark:text-indigo-300">
-                                            {doneCount}/{dayTasks.length}
-                                          </div>
-                                          <div className="text-[10px] font-medium text-slate-500 dark:text-slate-400">
-                                            Công việc
-                                          </div>
-                                        </div>
-                                        <div className="rounded-2xl bg-gradient-to-b from-white/70 to-white/40 dark:from-white/10 dark:to-white/[0.04] border border-white/70 dark:border-white/10 p-2 text-center">
-                                          <div className="text-sm font-bold text-emerald-700 dark:text-emerald-300">
-                                            {scheduledHoursCount}
-                                          </div>
-                                          <div className="text-[10px] font-medium text-slate-500 dark:text-slate-400">
-                                            Khung giờ
-                                          </div>
-                                        </div>
-                                        <div className="rounded-2xl bg-gradient-to-b from-white/70 to-white/40 dark:from-white/10 dark:to-white/[0.04] border border-white/70 dark:border-white/10 p-2 text-center">
-                                          <div className="text-sm font-bold text-rose-600 dark:text-rose-300">
-                                            {pomodoroSessionsByDate[systemTodayKey] || 0}
-                                          </div>
-                                          <div className="text-[10px] font-medium text-slate-500 dark:text-slate-400">
-                                            Pomodoro
-                                          </div>
-                                        </div>
-                                      </div>
-                                    </div>
-                                  );
-                                })()}
-
-                                {/* WIDGET 3: UỐNG NƯỚC HIỆN ĐẠI (THANH MỰC NƯỚC + CAPSULES) */}
-                                {enabledWidgets.includes('hydration') && (() => {
-                                  const cups = waterByDate[systemTodayKey] || 0;
-                                  const ml = cups * 250;
-                                  const waterPct = Math.min(100, Math.round((cups / 8) * 100));
-                                  return (
-                                    <div className={`rounded-3xl p-3.5 min-w-0 flex flex-col gap-2.5 ${GLASS_CARD}`}>
-                                      <div className="flex items-center justify-between gap-2">
-                                        <div className="flex items-center gap-2 min-w-0">
-                                          <div className="w-7 h-7 rounded-xl bg-sky-500/15 text-sky-500 flex items-center justify-center shrink-0">
-                                            <Droplets className="w-3.5 h-3.5" />
-                                          </div>
-                                          <div className="min-w-0">
-                                            <div className="text-[11.5px] font-bold text-slate-800 dark:text-slate-100 truncate">
-                                              Uống nước hôm nay
-                                            </div>
-                                            <div className="text-[10px] font-semibold text-sky-600 dark:text-sky-300">
-                                              {ml} / 2000 ml ({waterPct}%)
-                                            </div>
-                                          </div>
-                                        </div>
-
-                                        <div className="flex items-center gap-1 shrink-0">
-                                          <button
-                                            type="button"
-                                            onClick={() => updateWaterCount(-1)}
-                                            title="Giảm 1 ly"
-                                            className="w-7 h-7 rounded-full bg-white/70 hover:bg-white dark:bg-white/10 dark:hover:bg-white/20 border border-white/75 dark:border-white/15 flex items-center justify-center cursor-pointer apple-press"
-                                          >
-                                            <Minus className="w-3 h-3" />
-                                          </button>
-                                          <button
-                                            type="button"
-                                            onClick={() => updateWaterCount(1)}
-                                            title="Thêm 1 ly (+250ml)"
-                                            className="w-7 h-7 rounded-full bg-gradient-to-b from-sky-400 to-sky-600 hover:from-sky-500 hover:to-sky-700 text-white flex items-center justify-center shadow-sm cursor-pointer apple-press"
-                                          >
-                                            <Plus className="w-3.5 h-3.5" />
-                                          </button>
-                                        </div>
-                                      </div>
-
-                                      <div className="h-2 w-full rounded-full bg-sky-500/10 dark:bg-white/10 overflow-hidden">
-                                        <div
-                                          className="h-full rounded-full bg-gradient-to-r from-sky-400 via-cyan-400 to-blue-500 transition-all duration-300"
-                                          style={{ width: `${waterPct}%` }}
-                                        />
-                                      </div>
-
-                                      <div className="grid grid-cols-8 gap-1">
-                                        {Array.from({ length: 8 }, (_, idx) => {
-                                          const filled = idx < cups;
-                                          return (
-                                            <button
-                                              type="button"
-                                              key={idx}
-                                              onClick={() =>
-                                                setWaterByDate((prev) => ({
-                                                  ...prev,
-                                                  [systemTodayKey]: idx + 1,
-                                                }))
-                                              }
-                                              className={`h-5 rounded-lg border transition-all cursor-pointer ${filled
-                                                ? 'bg-gradient-to-b from-sky-400 to-sky-500 border-sky-300 shadow-[0_2px_8px_rgba(14,165,233,0.4)]'
-                                                : 'bg-white/45 dark:bg-white/5 border-white/65 dark:border-white/15 hover:bg-sky-500/20'
-                                                }`}
-                                              title={`${(idx + 1) * 250}ml`}
-                                            />
-                                          );
-                                        })}
-                                      </div>
-                                    </div>
-                                  );
-                                })()}
-
-                                {/* WIDGET 4: NHÁP NHANH HIỆN ĐẠI */}
-                                {enabledWidgets.includes('scratch') && (
-                                  <div className={`rounded-3xl p-3.5 min-w-0 flex flex-col gap-2.5 ${GLASS_CARD}`}>
-                                    <div className="flex items-center justify-between gap-2">
-                                      <div className="flex items-center gap-2 min-w-0">
-                                        <div className="w-7 h-7 rounded-xl bg-amber-500/15 text-amber-500 flex items-center justify-center shrink-0">
-                                          <FileText className="w-3.5 h-3.5" />
-                                        </div>
-                                        <span className="text-[11.5px] font-bold text-slate-800 dark:text-slate-100 truncate">
-                                          Nháp nhanh
-                                        </span>
-                                      </div>
-                                      <div className="flex items-center gap-1 shrink-0">
-                                        <button
-                                          type="button"
-                                          disabled={!quickScratch.trim()}
-                                          onClick={handleScratchToTask}
-                                          className="px-2.5 py-1 rounded-full bg-white/70 hover:bg-white disabled:opacity-40 dark:bg-white/10 dark:hover:bg-white/20 border border-white/75 dark:border-white/15 text-[10px] font-semibold text-indigo-700 dark:text-indigo-300 cursor-pointer apple-press"
-                                        >
-                                          + Việc
-                                        </button>
-                                        <button
-                                          type="button"
-                                          disabled={!quickScratch.trim()}
-                                          onClick={handleScratchToNote}
-                                          className="px-2.5 py-1 rounded-full bg-[#0071E3] hover:bg-[#0077ED] disabled:opacity-40 text-white text-[10px] font-semibold cursor-pointer shadow-2xs apple-press"
-                                        >
-                                          Lưu Ghi chú
-                                        </button>
-                                      </div>
-                                    </div>
-
-                                    <textarea
-                                      rows={2}
-                                      value={quickScratch}
-                                      onChange={(e) => setQuickScratch(e.target.value)}
-                                      placeholder="Ghi vội ý tưởng hoặc đầu việc rồi lưu nhanh..."
-                                      className="w-full resize-none rounded-2xl bg-white/55 dark:bg-white/[0.06] border border-white/70 dark:border-white/15 px-3 py-2 text-xs text-slate-800 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:border-indigo-400"
+                            <div
+                              className={`apple-collapse ${quickLinkAddOpen ? 'mt-0' : '-mt-2.5'}`}
+                              data-open={quickLinkAddOpen ? 'true' : 'false'}
+                              aria-hidden={!quickLinkAddOpen}
+                            >
+                              <div className="apple-collapse-inner">
+                                <form
+                                  onSubmit={handleAddQuickLink}
+                                  className="rounded-2xl bg-white/55 dark:bg-white/[0.06] border border-white/70 dark:border-white/15 p-2.5 flex flex-col gap-2"
+                                >
+                                  <input
+                                    type="text"
+                                    value={quickLinkTitleInput}
+                                    onChange={(e) => setQuickLinkTitleInput(e.target.value)}
+                                    placeholder="Tên trang web (vd: Notion)..."
+                                    aria-label="Tên trang web"
+                                    className="w-full px-2.5 py-1.5 rounded-xl bg-white/75 dark:bg-white/10 border border-white/75 dark:border-white/15 text-[11px] text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:border-indigo-400"
+                                  />
+                                  <div className="flex items-center gap-1.5 min-w-0">
+                                    <input
+                                      type="text"
+                                      value={quickLinkUrlInput}
+                                      onChange={(e) => setQuickLinkUrlInput(e.target.value)}
+                                      placeholder="https://notion.so..."
+                                      aria-label="URL trang web"
+                                      className="w-0 flex-1 min-w-0 px-2.5 py-1.5 rounded-xl bg-white/75 dark:bg-white/10 border border-white/75 dark:border-white/15 text-[11px] text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:border-indigo-400"
                                     />
+                                    <button
+                                      type="submit"
+                                      className="px-3 py-1.5 rounded-xl bg-[#0071E3] hover:bg-[#0077ED] text-white text-[10.5px] font-semibold cursor-pointer shrink-0 apple-press"
+                                    >
+                                      Lưu
+                                    </button>
                                   </div>
-                                )}
+                                </form>
+                              </div>
+                            </div>
 
-                                {/* WIDGET 5: TRUY CẬP NHANH TRANG WEB LƯU SẴN */}
-                                {enabledWidgets.includes('links') && (
-                                  <div className={`rounded-3xl p-3.5 min-w-0 flex flex-col gap-2.5 ${GLASS_CARD}`}>
-                                    <div className="flex items-center justify-between gap-2">
-                                      <div className="flex items-center gap-2 min-w-0">
-                                        <div className="w-7 h-7 rounded-xl bg-emerald-500/15 text-emerald-600 dark:text-emerald-300 flex items-center justify-center shrink-0">
-                                          <Globe className="w-3.5 h-3.5" />
+                            {quickLinks.length === 0 ? (
+                              <p className="text-[11px] text-slate-500 dark:text-slate-400 text-center py-2">
+                                Chưa có trang web nào. Bấm "+ Thêm web" để lưu lối tắt.
+                              </p>
+                            ) : (
+                              <div className="grid grid-cols-2 gap-2 min-w-0">
+                                {quickLinks.map((item) => {
+                                  const host = getQuickLinkHostname(item.url);
+                                  return (
+                                    <a
+                                      key={item.id}
+                                      href={item.url}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      title={`${item.title} (${host})`}
+                                      className="group relative flex items-center gap-2 p-2 rounded-2xl bg-white/55 hover:bg-white/85 dark:bg-white/[0.06] dark:hover:bg-white/15 border border-white/70 dark:border-white/15 min-w-0 transition-all duration-200 apple-press"
+                                    >
+                                      <div className="w-7 h-7 rounded-xl bg-white/85 dark:bg-white/10 border border-white/80 dark:border-white/15 flex items-center justify-center shrink-0 overflow-hidden shadow-2xs">
+                                        <img
+                                          src={`https://www.google.com/s2/favicons?domain=${encodeURIComponent(host)}&sz=64`}
+                                          alt=""
+                                          className="w-4 h-4 rounded-xs object-contain"
+                                          onError={(e) => {
+                                            e.currentTarget.style.display = 'none';
+                                          }}
+                                        />
+                                      </div>
+                                      <div className="min-w-0 flex-1 pr-3">
+                                        <div className="text-[11px] font-bold text-slate-800 dark:text-slate-100 truncate leading-tight">
+                                          {item.title}
                                         </div>
-                                        <div className="min-w-0">
-                                          <span className="text-[11.5px] font-bold text-slate-800 dark:text-slate-100 truncate block">
-                                            Truy cập web nhanh
-                                          </span>
+                                        <div className="text-[9.5px] text-slate-500 dark:text-slate-400 truncate mt-0.5 flex items-center gap-0.5">
+                                          <span className="truncate">{host}</span>
+                                          <ExternalLink className="w-2.5 h-2.5 opacity-0 group-hover:opacity-75 transition-opacity shrink-0" />
                                         </div>
                                       </div>
                                       <button
                                         type="button"
-                                        onClick={() => setQuickLinkAddOpen((o) => !o)}
-                                        aria-expanded={quickLinkAddOpen}
-                                        className={`px-2.5 py-1 rounded-full border text-[10px] font-semibold flex items-center gap-1 transition-all cursor-pointer apple-press shrink-0 ${quickLinkAddOpen
-                                            ? 'bg-indigo-600 text-white border-indigo-500'
-                                            : 'bg-white/70 hover:bg-white dark:bg-white/10 dark:hover:bg-white/20 border-white/75 dark:border-white/15 text-indigo-700 dark:text-indigo-300'
-                                          }`}
+                                        onClick={(e) => {
+                                          e.preventDefault();
+                                          e.stopPropagation();
+                                          handleRemoveQuickLink(item.id);
+                                        }}
+                                        aria-label={`Xóa ${item.title}`}
+                                        title="Xóa khỏi truy cập nhanh"
+                                        className="absolute top-1.5 right-1.5 opacity-0 group-hover:opacity-100 p-0.5 rounded-full hover:bg-rose-500/15 text-slate-400 hover:text-rose-500 transition-opacity cursor-pointer"
                                       >
-                                        <Plus
-                                          className={`w-3 h-3 apple-chevron ${quickLinkAddOpen ? 'rotate-45' : ''}`}
-                                        />
-                                        <span>{quickLinkAddOpen ? 'Đóng' : 'Thêm web'}</span>
+                                        <X className="w-3 h-3" />
                                       </button>
-                                    </div>
-
-                                    <div
-                                      className={`apple-collapse ${quickLinkAddOpen ? 'mt-0' : '-mt-2.5'}`}
-                                      data-open={quickLinkAddOpen ? 'true' : 'false'}
-                                      aria-hidden={!quickLinkAddOpen}
-                                    >
-                                      <div className="apple-collapse-inner">
-                                        <form
-                                          onSubmit={handleAddQuickLink}
-                                          className="rounded-2xl bg-white/55 dark:bg-white/[0.06] border border-white/70 dark:border-white/15 p-2.5 flex flex-col gap-2"
-                                        >
-                                          <input
-                                            type="text"
-                                            value={quickLinkTitleInput}
-                                            onChange={(e) => setQuickLinkTitleInput(e.target.value)}
-                                            placeholder="Tên trang web (vd: Notion)..."
-                                            aria-label="Tên trang web"
-                                            className="w-full px-2.5 py-1.5 rounded-xl bg-white/75 dark:bg-white/10 border border-white/75 dark:border-white/15 text-[11px] text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:border-indigo-400"
-                                          />
-                                          <div className="flex items-center gap-1.5 min-w-0">
-                                            <input
-                                              type="text"
-                                              value={quickLinkUrlInput}
-                                              onChange={(e) => setQuickLinkUrlInput(e.target.value)}
-                                              placeholder="https://notion.so..."
-                                              aria-label="URL trang web"
-                                              className="w-0 flex-1 min-w-0 px-2.5 py-1.5 rounded-xl bg-white/75 dark:bg-white/10 border border-white/75 dark:border-white/15 text-[11px] text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:border-indigo-400"
-                                            />
-                                            <button
-                                              type="submit"
-                                              className="px-3 py-1.5 rounded-xl bg-[#0071E3] hover:bg-[#0077ED] text-white text-[10.5px] font-semibold cursor-pointer shrink-0 apple-press"
-                                            >
-                                              Lưu
-                                            </button>
-                                          </div>
-                                        </form>
-                                      </div>
-                                    </div>
-
-                                    {quickLinks.length === 0 ? (
-                                      <p className="text-[11px] text-slate-500 dark:text-slate-400 text-center py-2">
-                                        Chưa có trang web nào. Bấm "+ Thêm web" để lưu lối tắt.
-                                      </p>
-                                    ) : (
-                                      <div className="grid grid-cols-2 gap-2 min-w-0">
-                                        {quickLinks.map((item) => {
-                                          const host = getQuickLinkHostname(item.url);
-                                          return (
-                                            <a
-                                              key={item.id}
-                                              href={item.url}
-                                              target="_blank"
-                                              rel="noopener noreferrer"
-                                              title={`${item.title} (${host})`}
-                                              className="group relative flex items-center gap-2 p-2 rounded-2xl bg-white/55 hover:bg-white/85 dark:bg-white/[0.06] dark:hover:bg-white/15 border border-white/70 dark:border-white/15 min-w-0 transition-all duration-200 apple-press"
-                                            >
-                                              <div className="w-7 h-7 rounded-xl bg-white/85 dark:bg-white/10 border border-white/80 dark:border-white/15 flex items-center justify-center shrink-0 overflow-hidden shadow-2xs">
-                                                <img
-                                                  src={`https://www.google.com/s2/favicons?domain=${encodeURIComponent(host)}&sz=64`}
-                                                  alt=""
-                                                  className="w-4 h-4 rounded-xs object-contain"
-                                                  onError={(e) => {
-                                                    e.currentTarget.style.display = 'none';
-                                                  }}
-                                                />
-                                              </div>
-                                              <div className="min-w-0 flex-1 pr-3">
-                                                <div className="text-[11px] font-bold text-slate-800 dark:text-slate-100 truncate leading-tight">
-                                                  {item.title}
-                                                </div>
-                                                <div className="text-[9.5px] text-slate-500 dark:text-slate-400 truncate mt-0.5 flex items-center gap-0.5">
-                                                  <span className="truncate">{host}</span>
-                                                  <ExternalLink className="w-2.5 h-2.5 opacity-0 group-hover:opacity-75 transition-opacity shrink-0" />
-                                                </div>
-                                              </div>
-                                              <button
-                                                type="button"
-                                                onClick={(e) => {
-                                                  e.preventDefault();
-                                                  e.stopPropagation();
-                                                  handleRemoveQuickLink(item.id);
-                                                }}
-                                                aria-label={`Xóa ${item.title}`}
-                                                title="Xóa khỏi truy cập nhanh"
-                                                className="absolute top-1.5 right-1.5 opacity-0 group-hover:opacity-100 p-0.5 rounded-full hover:bg-rose-500/15 text-slate-400 hover:text-rose-500 transition-opacity cursor-pointer"
-                                              >
-                                                <X className="w-3 h-3" />
-                                              </button>
-                                            </a>
-                                          );
-                                        })}
-                                      </div>
-                                    )}
-                                  </div>
-                                )}
+                                    </a>
+                                  );
+                                })}
                               </div>
                             )}
                           </div>
-                        </div>
-                      </section>
-                    </div>
-                  </aside>
-
-                  {/* MODAL: TẠO / CHỈNH SỬA CÔNG VIỆC */}
-                  {editingTask && (
-                    <div
-                      onClick={() => setEditingTask(null)}
-                      className="fixed inset-0 z-50 bg-slate-950/35 backdrop-blur-md flex items-center justify-center p-4 animate-apple-backdrop"
-                    >
-                      <div
-                        onClick={(e) => e.stopPropagation()}
-                        className={`w-full max-w-md rounded-3xl ${GLASS_PANEL} p-5 flex flex-col gap-4 animate-apple-sheet`}
-                      >
-                        <div className="flex items-center justify-between">
-                          <div>
-                            <h3 className="text-sm font-bold">
-                              {editingTask.isNew ? 'Tạo công việc mới' : 'Chỉnh sửa công việc'}
-                            </h3>
-                            <p className="text-xs text-slate-600 dark:text-slate-300">
-                              Cập nhật nội dung, dự án, ưu tiên và thẻ
-                            </p>
-                          </div>
-                          <button
-                            onClick={() => setEditingTask(null)}
-                            className="p-1.5 rounded-xl hover:bg-white/60 dark:hover:bg-white/10 text-slate-500 cursor-pointer"
-                          >
-                            <X className="w-4 h-4" />
-                          </button>
-                        </div>
-
-                        <form onSubmit={handleSaveTaskModal} className="flex flex-col gap-3.5">
-                          <div className="flex flex-col gap-1.5">
-                            <label className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
-                              Tên công việc
-                            </label>
-                            <input
-                              type="text"
-                              autoFocus
-                              value={editingTask.title}
-                              onChange={(e) =>
-                                setEditingTask((prev) => ({ ...prev, title: e.target.value }))
-                              }
-                              placeholder="Nhập tên công việc..."
-                              className="w-full px-3.5 py-2.5 rounded-2xl bg-white/65 dark:bg-white/10 border border-white/75 dark:border-white/20 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-indigo-400"
-                            />
-                          </div>
-
-                          <div className="flex flex-col gap-1.5">
-                            <label className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
-                              Dự án
-                            </label>
-                            <div className="grid grid-cols-3 gap-2">
-                              {PROJECTS.map((p) => (
-                                <button
-                                  type="button"
-                                  key={p.id}
-                                  onClick={() =>
-                                    setEditingTask((prev) => ({ ...prev, projectId: p.id }))
-                                  }
-                                  className={`py-2 px-2.5 rounded-xl text-[11px] font-semibold flex items-center justify-center gap-1.5 border apple-press cursor-pointer ${editingTask.projectId === p.id
-                                    ? 'border-indigo-400 bg-white/85 dark:bg-white/20 text-indigo-700 dark:text-white shadow-xs'
-                                    : 'border-white/60 dark:border-white/15 bg-white/35 dark:bg-white/5 text-slate-600 dark:text-slate-300'
-                                    }`}
-                                >
-                                  <span className={`w-2 h-2 rounded-full ${p.dotClass}`} />
-                                  {p.name}
-                                </button>
-                              ))}
-                            </div>
-                          </div>
-
-                          <div className="flex flex-col gap-1.5">
-                            <label className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
-                              Mức độ ưu tiên
-                            </label>
-                            <div className="grid grid-cols-3 gap-2">
-                              {['Cao', 'Trung bình', 'Thấp'].map((prio) => (
-                                <button
-                                  type="button"
-                                  key={prio}
-                                  onClick={() =>
-                                    setEditingTask((prev) => ({ ...prev, priority: prio }))
-                                  }
-                                  className={`py-1.5 px-2.5 rounded-xl text-[11px] font-semibold border apple-press cursor-pointer ${editingTask.priority === prio
-                                    ? 'border-indigo-400 bg-indigo-600/90 text-white shadow-xs'
-                                    : 'border-white/60 dark:border-white/15 bg-white/40 dark:bg-white/5 text-slate-600 dark:text-slate-300'
-                                    }`}
-                                >
-                                  {prio}
-                                </button>
-                              ))}
-                            </div>
-                          </div>
-
-                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                            <div className="flex flex-col gap-1.5">
-                              <label className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
-                                Ngày thực hiện
-                              </label>
-                              <input
-                                type="date"
-                                value={editingTask.date || selectedDate}
-                                onChange={(e) =>
-                                  setEditingTask((prev) => ({
-                                    ...prev,
-                                    date: e.target.value || selectedDate,
-                                  }))
-                                }
-                                className="w-full px-3 py-2 rounded-xl bg-white/65 dark:bg-white/10 border border-white/75 dark:border-white/20 text-xs focus:outline-none focus:border-indigo-400"
-                              />
-                            </div>
-                            <div className="flex flex-col gap-1.5">
-                              <label className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
-                                Thẻ (#tag)
-                              </label>
-                              <input
-                                type="text"
-                                value={editingTask.tag}
-                                onChange={(e) =>
-                                  setEditingTask((prev) => ({ ...prev, tag: e.target.value }))
-                                }
-                                placeholder="Frontend, UI/UX..."
-                                className="w-full px-3 py-2 rounded-xl bg-white/65 dark:bg-white/10 border border-white/75 dark:border-white/20 text-xs focus:outline-none focus:border-indigo-400"
-                              />
-                            </div>
-                          </div>
-
-                          <div className="flex items-center justify-between gap-2 pt-2 border-t border-white/45 dark:border-white/10">
-                            {!editingTask.isNew ? (
-                              <button
-                                type="button"
-                                onClick={() => handleDeleteTask(editingTask.id)}
-                                className="px-3.5 py-2 rounded-full bg-rose-500/15 hover:bg-rose-500/25 text-rose-700 dark:text-rose-300 text-xs font-semibold flex items-center gap-1.5 apple-press cursor-pointer"
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                                Xóa
-                              </button>
-                            ) : (
-                              <span />
-                            )}
-                            <div className="flex items-center gap-2">
-                              <button
-                                type="button"
-                                onClick={() => setEditingTask(null)}
-                                className="px-4 py-2 rounded-full bg-white/55 hover:bg-white/80 dark:bg-white/10 dark:hover:bg-white/20 text-xs font-semibold apple-press cursor-pointer"
-                              >
-                                Hủy
-                              </button>
-                              <button
-                                type="submit"
-                                className="px-5 py-2 rounded-full bg-[#0071E3] hover:bg-[#0077ED] text-white text-xs font-semibold apple-press cursor-pointer shadow-sm"
-                              >
-                                {editingTask.isNew ? 'Tạo công việc' : 'Lưu thay đổi'}
-                              </button>
-                            </div>
-                          </div>
-                        </form>
-                      </div>
-                    </div>
-                  )}
-
-                  {/* MODAL: THÊM / SỬA LỊCH TRÌNH THEO NGÀY & GIỜ BẤT KỲ */}
-                  {scheduleModal && (
-                    <div
-                      onClick={() => setScheduleModal(null)}
-                      className="fixed inset-0 z-50 bg-slate-950/35 backdrop-blur-md flex items-center justify-center p-4 animate-apple-backdrop"
-                    >
-                      <div
-                        onClick={(e) => e.stopPropagation()}
-                        className={`w-full max-w-md rounded-3xl ${GLASS_PANEL} p-5 flex flex-col gap-4 animate-apple-sheet`}
-                      >
-                        <div className="flex items-center justify-between">
-                          <div>
-                            <h3 className="text-sm font-bold">
-                              {scheduleModal.isNew ? 'Thêm khung giờ mới' : 'Chỉnh sửa khung giờ'}
-                            </h3>
-                            <p className="text-xs text-slate-600 dark:text-slate-300">
-                              Chọn ngày và bất kỳ giờ nào bạn muốn sắp xếp
-                            </p>
-                          </div>
-                          <button
-                            type="button"
-                            onClick={() => setScheduleModal(null)}
-                            className="p-1.5 rounded-xl hover:bg-white/60 dark:hover:bg-white/10 text-slate-500 cursor-pointer"
-                          >
-                            <X className="w-4 h-4" />
-                          </button>
-                        </div>
-
-                        <form onSubmit={handleSaveScheduleBlock} className="flex flex-col gap-3">
-                          <div className="grid grid-cols-2 gap-2.5">
-                            <div className="flex flex-col gap-1">
-                              <label className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
-                                Ngày
-                              </label>
-                              <input
-                                type="date"
-                                value={scheduleModal.date}
-                                onChange={(e) =>
-                                  setScheduleModal((prev) => ({
-                                    ...prev,
-                                    date: e.target.value || selectedDate,
-                                  }))
-                                }
-                                className="w-full px-3 py-2 rounded-xl bg-white/65 dark:bg-white/10 border border-white/70 dark:border-white/20 text-xs font-medium focus:outline-none focus:border-indigo-400"
-                              />
-                            </div>
-                            <div className="flex flex-col gap-1">
-                              <label className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
-                                Giờ bắt đầu
-                              </label>
-                              <input
-                                type="time"
-                                required
-                                value={scheduleModal.hour}
-                                onChange={(e) =>
-                                  setScheduleModal((prev) => ({ ...prev, hour: e.target.value }))
-                                }
-                                className="w-full px-3 py-2 rounded-xl bg-white/65 dark:bg-white/10 border border-white/70 dark:border-white/20 text-xs font-mono-timer font-semibold focus:outline-none focus:border-indigo-400"
-                              />
-                            </div>
-                          </div>
-
-                          <div className="flex flex-col gap-1">
-                            <label className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
-                              Nội dung lịch trình
-                            </label>
-                            <input
-                              type="text"
-                              autoFocus
-                              value={scheduleModal.title}
-                              onChange={(e) =>
-                                setScheduleModal((prev) => ({ ...prev, title: e.target.value }))
-                              }
-                              placeholder="Ví dụ: Deep Work, Họp team, Chạy bộ..."
-                              className="w-full px-3.5 py-2.5 rounded-xl bg-white/65 dark:bg-white/10 border border-white/70 dark:border-white/20 text-xs focus:outline-none focus:border-indigo-400"
-                            />
-                          </div>
-
-                          <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                            <div className="flex items-center gap-1.5">
-                              {PROJECTS.map((p) => (
-                                <button
-                                  type="button"
-                                  key={p.id}
-                                  onClick={() =>
-                                    setScheduleModal((prev) => ({ ...prev, projectId: p.id }))
-                                  }
-                                  className={`px-2.5 py-1 rounded-full text-[11px] font-medium flex items-center gap-1.5 border cursor-pointer transition-all ${scheduleModal.projectId === p.id
-                                    ? 'border-indigo-400 bg-white/80 dark:bg-white/20 text-indigo-700 dark:text-white'
-                                    : 'border-white/60 dark:border-white/15 bg-white/35 dark:bg-white/5 text-slate-600 dark:text-slate-300'
-                                    }`}
-                                >
-                                  <span className={`w-2 h-2 rounded-full ${p.dotClass}`} />
-                                  {p.name}
-                                </button>
-                              ))}
-                            </div>
-
-                            <div className="flex items-center gap-2 ml-auto">
-                              {!scheduleModal.isNew && (
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    handleRemoveScheduleBlock(scheduleModal.id, scheduleModal.date)
-                                  }
-                                  className="px-3 py-1.5 rounded-full bg-rose-500/15 hover:bg-rose-500/25 text-rose-600 dark:text-rose-300 text-xs font-semibold cursor-pointer"
-                                >
-                                  Xóa
-                                </button>
-                              )}
-                              <button
-                                type="submit"
-                                className="px-4 py-1.5 rounded-full bg-[#0071E3] hover:bg-[#0077ED] text-white text-xs font-semibold cursor-pointer shadow-sm apple-press"
-                              >
-                                {scheduleModal.isNew ? 'Lưu lịch' : 'Cập nhật'}
-                              </button>
-                            </div>
-                          </div>
-                        </form>
-
-                        {scheduleModal.isNew && (
-                          <div className="border-t border-white/50 dark:border-white/10 pt-3 flex flex-col gap-2">
-                            <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
-                              Hoặc gán nhanh Task chưa xong vào {scheduleModal.hour || 'giờ đã chọn'}
-                            </span>
-                            <div className="max-h-36 overflow-y-auto liquid-scroll flex flex-col gap-1.5">
-                              {tasks
-                                .filter((t) => !t.done)
-                                .map((t) => (
-                                  <button
-                                    type="button"
-                                    key={t.id}
-                                    onClick={() =>
-                                      createOrUpdateScheduleBlock({
-                                        isNew: true,
-                                        date: scheduleModal.date,
-                                        hour: scheduleModal.hour,
-                                        title: t.title,
-                                        projectId: t.projectId,
-                                        duration: scheduleModal.duration || t.duration || '45p',
-                                        taskId: t.id,
-                                      })
-                                    }
-                                    className="text-left px-3 py-2 rounded-xl bg-white/50 hover:bg-white/80 dark:bg-white/5 dark:hover:bg-white/15 border border-white/60 dark:border-white/15 text-xs flex items-center justify-between gap-2 transition-all cursor-pointer"
-                                  >
-                                    <span className="break-words [overflow-wrap:anywhere] line-clamp-2 font-medium flex-1 min-w-0">{t.title}</span>
-                                    <span className="text-[10px] text-slate-500 dark:text-slate-400 shrink-0">
-                                      {projectMap[t.projectId]?.name}
-                                    </span>
-                                  </button>
-                                ))}
-                            </div>
-                          </div>
                         )}
                       </div>
-                    </div>
-                  )}
+                    )}
+                  </div>
+                </div>
+              </section>
+            </div>
+          </aside>
 
-                  {/* MODAL: TẠO / CHỈNH SỬA MỤC TIÊU TRỌNG TÂM */}
-                  {editingGoal && (
-                    <div
-                      onClick={() => setEditingGoal(null)}
-                      className="fixed inset-0 z-50 bg-slate-950/35 backdrop-blur-md flex items-center justify-center p-4 animate-apple-backdrop"
-                    >
-                      <div
-                        onClick={(e) => e.stopPropagation()}
-                        className={`w-full max-w-md rounded-3xl ${GLASS_PANEL} p-5 flex flex-col gap-4 animate-apple-sheet`}
-                      >
-                        <div className="flex items-center justify-between">
-                          <div>
-                            <h3 className="text-sm font-bold">
-                              {editingGoal.isNew ? 'Thêm mục tiêu trọng tâm' : 'Chỉnh sửa mục tiêu'}
-                            </h3>
-                            <p className="text-xs text-slate-600 dark:text-slate-300">
-                              Đồng bộ realtime cho ngày {editingGoal.date}
-                            </p>
-                          </div>
-                          <button
-                            type="button"
-                            onClick={() => setEditingGoal(null)}
-                            className="p-1.5 rounded-xl hover:bg-white/60 dark:hover:bg-white/10 text-slate-500 cursor-pointer"
-                          >
-                            <X className="w-4 h-4" />
-                          </button>
-                        </div>
+          {/* MODAL: TẠO / CHỈNH SỬA CÔNG VIỆC */}
+          {editingTask && (
+            <div
+              {...makeBackdropCloseHandlers(() => setEditingTask(null))}
+              className="fixed inset-0 z-50 bg-slate-950/35 backdrop-blur-md flex items-center justify-center p-4 animate-apple-backdrop"
+            >
+              <div
+                onClick={(e) => e.stopPropagation()}
+                className={`w-full max-w-md rounded-3xl ${GLASS_PANEL} p-5 flex flex-col gap-4 animate-apple-sheet`}
+              >
+                <div className="flex items-center justify-between">
+                  <div>
+                    <h3 className="text-sm font-bold">
+                      {editingTask.isNew ? 'Tạo công việc mới' : 'Chỉnh sửa công việc'}
+                    </h3>
+                    <p className="text-xs text-slate-600 dark:text-slate-300">
+                      Cập nhật nội dung, dự án, ưu tiên và thẻ
+                    </p>
+                  </div>
+                  <button
+                    onClick={() => setEditingTask(null)}
+                    className="p-1.5 rounded-xl hover:bg-white/60 dark:hover:bg-white/10 text-slate-500 cursor-pointer"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
 
-                        <form onSubmit={handleSaveGoal} className="flex flex-col gap-3">
-                          <div className="grid grid-cols-2 gap-2.5">
-                            <div className="flex flex-col gap-1">
-                              <label className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
-                                Nhãn mục tiêu
-                              </label>
-                              <input
-                                type="text"
-                                value={editingGoal.label}
-                                onChange={(e) =>
-                                  setEditingGoal((prev) => ({ ...prev, label: e.target.value }))
-                                }
-                                placeholder="Mục tiêu #1"
-                                className="w-full px-3 py-2 rounded-xl bg-white/65 dark:bg-white/10 border border-white/70 dark:border-white/20 text-xs focus:outline-none focus:border-indigo-400"
-                              />
-                            </div>
-                            <div className="flex flex-col gap-1">
-                              <label className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
-                                Ngày áp dụng
-                              </label>
-                              <input
-                                type="date"
-                                value={editingGoal.date}
-                                onChange={(e) =>
-                                  setEditingGoal((prev) => ({
-                                    ...prev,
-                                    date: e.target.value || selectedDate,
-                                  }))
-                                }
-                                className="w-full px-3 py-2 rounded-xl bg-white/65 dark:bg-white/10 border border-white/70 dark:border-white/20 text-xs focus:outline-none focus:border-indigo-400"
-                              />
-                            </div>
-                          </div>
-
-                          <div className="flex flex-col gap-1">
-                            <label className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
-                              Nội dung mục tiêu
-                            </label>
-                            <input
-                              type="text"
-                              autoFocus
-                              required
-                              value={editingGoal.title}
-                              onChange={(e) =>
-                                setEditingGoal((prev) => ({ ...prev, title: e.target.value }))
-                              }
-                              placeholder="Nhập mục tiêu quan trọng nhất..."
-                              className="w-full px-3.5 py-2.5 rounded-xl bg-white/65 dark:bg-white/10 border border-white/70 dark:border-white/20 text-xs focus:outline-none focus:border-indigo-400"
-                            />
-                          </div>
-
-                          <div className="grid grid-cols-2 gap-2.5">
-                            <div className="flex flex-col gap-1">
-                              <label className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
-                                Mức độ ưu tiên
-                              </label>
-                              <select
-                                value={editingGoal.priority}
-                                onChange={(e) =>
-                                  setEditingGoal((prev) => ({ ...prev, priority: e.target.value }))
-                                }
-                                className="w-full px-3 py-2 rounded-xl bg-white/65 dark:bg-white/10 border border-white/70 dark:border-white/20 text-xs focus:outline-none cursor-pointer"
-                              >
-                                <option value="Cao" className="bg-white dark:bg-slate-900">Cao</option>
-                                <option value="Trung bình" className="bg-white dark:bg-slate-900">Trung bình</option>
-                                <option value="Thấp" className="bg-white dark:bg-slate-900">Thấp</option>
-                              </select>
-                            </div>
-                            <div className="flex flex-col gap-1">
-                              <label className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
-                                Ghi chú thời gian
-                              </label>
-                              <input
-                                type="text"
-                                value={editingGoal.timeHint}
-                                onChange={(e) =>
-                                  setEditingGoal((prev) => ({ ...prev, timeHint: e.target.value }))
-                                }
-                                placeholder="Ví dụ: 09:00 – 11:00"
-                                className="w-full px-3 py-2 rounded-xl bg-white/65 dark:bg-white/10 border border-white/70 dark:border-white/20 text-xs focus:outline-none focus:border-indigo-400"
-                              />
-                            </div>
-                          </div>
-
-                          <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                            <div className="flex items-center gap-1.5">
-                              {PROJECTS.map((p) => (
-                                <button
-                                  type="button"
-                                  key={p.id}
-                                  onClick={() =>
-                                    setEditingGoal((prev) => ({ ...prev, projectId: p.id }))
-                                  }
-                                  className={`px-2.5 py-1 rounded-full text-[11px] font-medium flex items-center gap-1.5 border cursor-pointer transition-all ${editingGoal.projectId === p.id
-                                    ? 'border-indigo-400 bg-white/80 dark:bg-white/20 text-indigo-700 dark:text-white'
-                                    : 'border-white/60 dark:border-white/15 bg-white/35 dark:bg-white/5 text-slate-600 dark:text-slate-300'
-                                    }`}
-                                >
-                                  <span className={`w-2 h-2 rounded-full ${p.dotClass}`} />
-                                  {p.name}
-                                </button>
-                              ))}
-                            </div>
-
-                            <div className="flex items-center gap-2 ml-auto">
-                              {!editingGoal.isNew && (
-                                <button
-                                  type="button"
-                                  onClick={() => handleDeleteGoal(editingGoal.id, editingGoal.date)}
-                                  className="px-3 py-1.5 rounded-full bg-rose-500/15 hover:bg-rose-500/25 text-rose-600 dark:text-rose-300 text-xs font-semibold cursor-pointer"
-                                >
-                                  Xóa
-                                </button>
-                              )}
-                              <button
-                                type="submit"
-                                className="px-4 py-1.5 rounded-full bg-[#0071E3] hover:bg-[#0077ED] text-white text-xs font-semibold cursor-pointer shadow-sm apple-press"
-                              >
-                                {editingGoal.isNew ? 'Tạo mục tiêu' : 'Lưu thay đổi'}
-                              </button>
-                            </div>
-                          </div>
-                        </form>
-                      </div>
-                    </div>
-                  )}
-
-                  {/* MODAL: TÌM KIẾM NHANH CMD + K */}
-                  {searchOpen && (
-                    <div
-                      onClick={() => setSearchOpen(false)}
-                      className="fixed inset-0 z-50 bg-slate-950/35 backdrop-blur-md flex items-start justify-center pt-20 p-4 animate-apple-backdrop"
-                    >
-                      <div
-                        onClick={(e) => e.stopPropagation()}
-                        className={`w-full max-w-lg rounded-2xl ${GLASS_PANEL} overflow-hidden animate-apple-sheet`}
-                      >
-                        <div className="flex items-center gap-2.5 px-4 py-3 border-b border-white/50 dark:border-white/10">
-                          <Search className="w-4 h-4 text-slate-500 dark:text-slate-300" />
-                          <input
-                            type="text"
-                            autoFocus
-                            value={searchQuery}
-                            onChange={(e) => setSearchQuery(e.target.value)}
-                            placeholder="Tìm kiếm công việc, ghi chú hoặc #tag..."
-                            className="flex-1 bg-transparent text-sm focus:outline-none"
-                          />
-                          <kbd className="text-[10px] px-2 py-0.5 rounded-full bg-white/60 dark:bg-white/15 text-slate-600 dark:text-slate-300">
-                            ESC
-                          </kbd>
-                        </div>
-
-                        <div className="max-h-80 overflow-y-auto liquid-scroll p-3 flex flex-col gap-3">
-                          <div>
-                            <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 px-2 mb-1">
-                              Công việc
-                            </div>
-                            {searchResults.tasks.length === 0 ? (
-                              <p className="text-xs text-slate-500 px-2 py-1">Không tìm thấy task</p>
-                            ) : (
-                              searchResults.tasks.map((t) => (
-                                <button
-                                  key={t.id}
-                                  onClick={() => {
-                                    setActiveTab('today');
-                                    setSearchOpen(false);
-                                  }}
-                                  className="w-full text-left px-3 py-2 rounded-xl hover:bg-white/60 dark:hover:bg-white/10 flex items-center justify-between text-xs cursor-pointer transition-colors"
-                                >
-                                  <span className={t.done ? 'line-through text-slate-400' : 'font-medium'}>
-                                    {t.title}
-                                  </span>
-                                  <span className="text-[10px] text-slate-500 dark:text-slate-400">
-                                    {projectMap[t.projectId]?.name}
-                                  </span>
-                                </button>
-                              ))
-                            )}
-                          </div>
-
-                          <div>
-                            <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 px-2 mb-1">
-                              Ghi chú
-                            </div>
-                            {searchResults.notes.length === 0 ? (
-                              <p className="text-xs text-slate-500 px-2 py-1">Không tìm thấy ghi chú</p>
-                            ) : (
-                              searchResults.notes.map((n) => (
-                                <button
-                                  key={n.id}
-                                  onClick={() => {
-                                    setActiveNoteId(n.id);
-                                    setActiveTab('notes');
-                                    setMobileNoteView('editor');
-                                    setSearchOpen(false);
-                                  }}
-                                  className="w-full text-left px-3 py-2 rounded-xl hover:bg-white/60 dark:hover:bg-white/10 flex items-center justify-between text-xs cursor-pointer transition-colors"
-                                >
-                                  <span className="font-medium">{n.title}</span>
-                                  <span className="text-[10px] text-indigo-600 dark:text-indigo-300">
-                                    {n.tags[0]}
-                                  </span>
-                                </button>
-                              ))
-                            )}
-                          </div>
-                        </div>
-                      </div>
-                    </div>
-                  )}
-
-                </>
-              )}
-
-              {/* POPOVER: TÙY CHỈNH KÍNH LỎNG & NỀN */}
-              {appearanceOpen && (
-                <div
-                  className={`fixed top-[68px] lg:top-[76px] left-3 right-3 sm:left-auto sm:right-6 ${sessionUser ? 'lg:right-[360px]' : 'lg:right-4'
-                    } z-40 sm:w-[356px] max-h-[calc(100vh-96px)] overflow-y-auto liquid-scroll rounded-2xl ${GLASS_PANEL} p-4 flex flex-col gap-4 animate-apple-sheet`}
-                >
-                  <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-2">
-                      <SlidersHorizontal className="w-4 h-4 text-indigo-600 dark:text-indigo-300" />
-                      <h3 className="text-xs font-bold tracking-tight">Tùy chỉnh Kính Lỏng & Nền</h3>
-                    </div>
-                    <div className="flex items-center gap-1.5">
-                      <button
-                        onClick={() => {
-                          setGlassOpacity(45);
-                          setGlassBlur(32);
-                          setBgPresetId('aqua-lavender');
-                          setCustomBgUrl('');
-                          setCustomUrlInput('');
-                          commitPreferencesToServer({
-                            glassOpacity: 45,
-                            glassBlur: 32,
-                            bgPresetId: 'aqua-lavender',
-                            customBgUrl: '',
-                          });
-                          showToast('Đã khôi phục mặc định');
-                        }}
-                        title="Khôi phục mặc định"
-                        className="text-[11px] font-medium px-2 py-1 rounded-lg hover:bg-white/50 dark:hover:bg-white/10 text-slate-600 dark:text-slate-300 cursor-pointer"
-                      >
-                        Mặc định
-                      </button>
-                      <button
-                        onClick={() => setAppearanceOpen(false)}
-                        className="p-1 rounded-lg hover:bg-white/50 dark:hover:bg-white/10 text-slate-500 cursor-pointer"
-                      >
-                        <X className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
+                <form onSubmit={handleSaveTaskModal} className="flex flex-col gap-3.5">
+                  <div className="flex flex-col gap-1.5">
+                    <label className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                      Tên công việc
+                    </label>
+                    <input
+                      type="text"
+                      autoFocus
+                      value={editingTask.title}
+                      onChange={(e) =>
+                        setEditingTask((prev) => ({ ...prev, title: e.target.value }))
+                      }
+                      placeholder="Nhập tên công việc..."
+                      className="w-full px-3.5 py-2.5 rounded-2xl bg-white/65 dark:bg-white/10 border border-white/75 dark:border-white/20 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-indigo-400"
+                    />
                   </div>
 
-                  {/* Độ trong suốt kính */}
-                  <div className="flex flex-col gap-2 rounded-xl bg-white/40 dark:bg-white/5 border border-white/55 dark:border-white/10 p-3">
-                    <div className="flex items-center justify-between text-[11px]">
-                      <span className="font-semibold text-slate-700 dark:text-slate-200">
-                        Độ trong suốt hiệu ứng
-                      </span>
-                      <span className="font-mono-timer font-semibold text-indigo-700 dark:text-indigo-300">
-                        {Math.max(10, Math.min(85, 100 - glassOpacity))}% trong suốt
-                      </span>
-                    </div>
-                    <div className="relative h-6 flex items-center touch-none select-none">
-                      <div className="w-full h-1.5 rounded-full bg-slate-900/12 dark:bg-white/15 overflow-hidden">
-                        <div
-                          className="h-full rounded-full bg-indigo-600 dark:bg-indigo-400"
-                          style={{
-                            width: `${Math.max(0, Math.min(100, ((100 - glassOpacity - 10) / 75) * 100))}%`,
-                          }}
-                        />
-                      </div>
-                      <div
-                        aria-hidden="true"
-                        className="pointer-events-none absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-4 h-4 rounded-full bg-white border-2 border-indigo-600 dark:border-indigo-400 shadow-md"
-                        style={{
-                          left: `${Math.max(0, Math.min(100, ((100 - glassOpacity - 10) / 75) * 100))}%`,
-                        }}
-                      />
-                      <input
-                        type="range"
-                        min={10}
-                        max={85}
-                        step={1}
-                        value={Math.max(10, Math.min(85, 100 - glassOpacity))}
-                        aria-label="Độ trong suốt hiệu ứng"
-                        onPointerDown={beginPrefDrag}
-                        onTouchStart={beginPrefDrag}
-                        onChange={(e) => {
-                          prefDirtyAtRef.current = Date.now();
-                          setGlassOpacity(100 - Number(e.target.value));
-                        }}
-                        className="absolute inset-0 w-full h-full opacity-0 cursor-pointer touch-none"
-                      />
-                    </div>
-                    <div className="flex items-center justify-between gap-1.5 pt-0.5">
-                      {[
-                        { label: 'Mờ đục', opacity: 72 },
-                        { label: 'Chuẩn', opacity: 45 },
-                        { label: 'Trong veo', opacity: 20 },
-                      ].map((preset) => (
+                  <div className="flex flex-col gap-1.5">
+                    <label className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                      Dự án
+                    </label>
+                    <div className="grid grid-cols-3 gap-2">
+                      {PROJECTS.map((p) => (
                         <button
-                          key={preset.label}
-                          onClick={() => {
-                            prefDirtyAtRef.current = Date.now();
-                            setGlassOpacity(preset.opacity);
-                          }}
-                          className={`flex-1 py-1 rounded-lg text-[10px] font-semibold border transition-all cursor-pointer ${Math.abs(glassOpacity - preset.opacity) <= 3
-                            ? 'bg-indigo-600/90 text-white border-indigo-400'
-                            : 'bg-white/50 hover:bg-white/75 dark:bg-white/10 dark:hover:bg-white/20 border-white/60 dark:border-white/15 text-slate-700 dark:text-slate-200'
+                          type="button"
+                          key={p.id}
+                          onClick={() =>
+                            setEditingTask((prev) => ({ ...prev, projectId: p.id }))
+                          }
+                          className={`py-2 px-2.5 rounded-xl text-[11px] font-semibold flex items-center justify-center gap-1.5 border apple-press cursor-pointer ${editingTask.projectId === p.id
+                            ? 'border-indigo-400 bg-white/85 dark:bg-white/20 text-indigo-700 dark:text-white shadow-xs'
+                            : 'border-white/60 dark:border-white/15 bg-white/35 dark:bg-white/5 text-slate-600 dark:text-slate-300'
                             }`}
                         >
-                          {preset.label}
+                          <span className={`w-2 h-2 rounded-full ${p.dotClass}`} />
+                          {p.name}
                         </button>
                       ))}
                     </div>
                   </div>
 
-                  {/* Độ nhòe kính (Backdrop Blur) */}
-                  <div className="flex flex-col gap-1.5 rounded-xl bg-white/40 dark:bg-white/5 border border-white/55 dark:border-white/10 p-3">
-                    <div className="flex items-center justify-between text-[11px]">
-                      <span className="font-semibold text-slate-700 dark:text-slate-200">
-                        Độ nhòe kính (Blur)
-                      </span>
-                      <span className="font-mono-timer font-semibold text-indigo-700 dark:text-indigo-300">
-                        {glassBlur}px
-                      </span>
-                    </div>
-                    <div className="relative h-6 flex items-center touch-none select-none">
-                      <div className="w-full h-1.5 rounded-full bg-slate-900/12 dark:bg-white/15 overflow-hidden">
-                        <div
-                          className="h-full rounded-full bg-indigo-600 dark:bg-indigo-400"
-                          style={{
-                            width: `${Math.max(0, Math.min(100, (glassBlur / 48) * 100))}%`,
-                          }}
-                        />
-                      </div>
-                      <div
-                        aria-hidden="true"
-                        className="pointer-events-none absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-4 h-4 rounded-full bg-white border-2 border-indigo-600 dark:border-indigo-400 shadow-md"
-                        style={{
-                          left: `${Math.max(0, Math.min(100, (glassBlur / 48) * 100))}%`,
-                        }}
-                      />
-                      <input
-                        type="range"
-                        min={0}
-                        max={48}
-                        step={1}
-                        value={Math.max(0, Math.min(48, glassBlur))}
-                        aria-label="Độ nhòe kính"
-                        onPointerDown={beginPrefDrag}
-                        onTouchStart={beginPrefDrag}
-                        onChange={(e) => {
-                          prefDirtyAtRef.current = Date.now();
-                          setGlassBlur(Number(e.target.value));
-                        }}
-                        className="absolute inset-0 w-full h-full opacity-0 cursor-pointer touch-none"
-                      />
-                    </div>
-                  </div>
-
-                  {/* Thay đổi nền */}
-                  <div className="flex flex-col gap-2">
-                    <span className="text-[11px] font-semibold text-slate-700 dark:text-slate-200">
-                      Chọn nền không gian
-                    </span>
+                  <div className="flex flex-col gap-1.5">
+                    <label className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                      Mức độ ưu tiên
+                    </label>
                     <div className="grid grid-cols-3 gap-2">
-                      {BG_PRESETS.map((p) => {
-                        const selected = bgPresetId === p.id;
-                        return (
-                          <button
-                            key={p.id}
-                            onClick={() => {
-                              setBgPresetId(p.id);
-                              commitPreferencesToServer({ bgPresetId: p.id });
-                            }}
-                            className={`group flex flex-col gap-1 p-1.5 rounded-xl border text-left transition-all cursor-pointer ${selected
-                              ? 'border-indigo-500 bg-white/75 dark:bg-white/20 shadow-sm'
-                              : 'border-white/60 dark:border-white/15 bg-white/35 hover:bg-white/60 dark:bg-white/5 dark:hover:bg-white/10'
-                              }`}
-                          >
-                            <div
-                              className="w-full h-8 rounded-lg border border-white/50 shadow-inner"
-                              style={{ background: p.swatch }}
-                            />
-                            <span className="text-[10px] font-medium truncate w-full text-slate-800 dark:text-slate-200">
-                              {p.name}
-                            </span>
-                          </button>
-                        );
-                      })}
+                      {['Cao', 'Trung bình', 'Thấp'].map((prio) => (
+                        <button
+                          type="button"
+                          key={prio}
+                          onClick={() =>
+                            setEditingTask((prev) => ({ ...prev, priority: prio }))
+                          }
+                          className={`py-1.5 px-2.5 rounded-xl text-[11px] font-semibold border apple-press cursor-pointer ${editingTask.priority === prio
+                            ? 'border-indigo-400 bg-indigo-600/90 text-white shadow-xs'
+                            : 'border-white/60 dark:border-white/15 bg-white/40 dark:bg-white/5 text-slate-600 dark:text-slate-300'
+                            }`}
+                        >
+                          {prio}
+                        </button>
+                      ))}
                     </div>
                   </div>
 
-                  {/* Ảnh nền tùy chỉnh (URL hoặc Upload) */}
-                  <div className="flex flex-col gap-2 border-t border-white/45 dark:border-white/10 pt-3">
-                    <span className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-700 dark:text-slate-200">
-                      <ImageIcon className="w-3.5 h-3.5 text-indigo-500" />
-                      Ảnh nền tùy chỉnh
-                    </span>
-                    <form onSubmit={handleApplyCustomUrl} className="flex items-center gap-1.5">
-                      <input
-                        type="url"
-                        value={customUrlInput}
-                        onChange={(e) => setCustomUrlInput(e.target.value)}
-                        placeholder="Dán link ảnh (https://...)"
-                        className="flex-1 min-w-0 px-2.5 py-1.5 rounded-xl bg-white/55 dark:bg-white/10 border border-white/65 dark:border-white/15 text-[11px] placeholder:text-slate-500 dark:placeholder:text-slate-400 focus:outline-none focus:border-indigo-400"
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <div className="flex flex-col gap-1.5">
+                      <label className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                        Ngày thực hiện
+                      </label>
+                      <DateInput
+                        value={editingTask.date || selectedDate}
+                        onChange={(e) =>
+                          setEditingTask((prev) => ({
+                            ...prev,
+                            date: e.target.value || selectedDate,
+                          }))
+                        }
+                        aria-label="Ngày thực hiện"
+                        className="w-full px-3 py-2 rounded-xl bg-white/65 dark:bg-white/10 border border-white/75 dark:border-white/20 text-xs focus-within:border-indigo-400"
                       />
+                    </div>
+                    <div className="flex flex-col gap-1.5">
+                      <label className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                        Thẻ (#tag)
+                      </label>
+                      <input
+                        type="text"
+                        value={editingTask.tag}
+                        onChange={(e) =>
+                          setEditingTask((prev) => ({ ...prev, tag: e.target.value }))
+                        }
+                        placeholder="Frontend, UI/UX..."
+                        className="w-full px-3 py-2 rounded-xl bg-white/65 dark:bg-white/10 border border-white/75 dark:border-white/20 text-xs focus:outline-none focus:border-indigo-400"
+                      />
+                    </div>
+                  </div>
+
+                  <label className="flex items-start gap-2.5 px-3.5 py-2.5 rounded-2xl bg-white/55 dark:bg-white/10 border border-white/75 dark:border-white/20 cursor-pointer hover:bg-white/75 dark:hover:bg-white/15 transition-colors">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(editingTask.isFocusGoal)}
+                      onChange={(e) =>
+                        setEditingTask((prev) => ({
+                          ...prev,
+                          isFocusGoal: e.target.checked,
+                        }))
+                      }
+                      className="mt-0.5 w-4 h-4 rounded accent-[#0071E3] cursor-pointer shrink-0"
+                    />
+                    <div className="min-w-0 flex-1">
+                      <div className="text-xs font-semibold text-slate-800 dark:text-slate-100">
+                        Đưa lên Mục tiêu trọng tâm
+                      </div>
+
+                    </div>
+                  </label>
+
+                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-white/45 dark:border-white/10">
+                    {!editingTask.isNew ? (
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteTask(editingTask.id)}
+                        className="px-3.5 py-2 rounded-full bg-rose-500/15 hover:bg-rose-500/25 text-rose-700 dark:text-rose-300 text-xs font-semibold flex items-center gap-1.5 apple-press cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        Xóa
+                      </button>
+                    ) : (
+                      <span />
+                    )}
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setEditingTask(null)}
+                        className="px-4 py-2 rounded-full bg-white/55 hover:bg-white/80 dark:bg-white/10 dark:hover:bg-white/20 text-xs font-semibold apple-press cursor-pointer"
+                      >
+                        Hủy
+                      </button>
                       <button
                         type="submit"
-                        className="px-2.5 py-1.5 rounded-xl bg-indigo-600/90 hover:bg-indigo-600 text-white text-[11px] font-semibold cursor-pointer shrink-0"
+                        className="px-5 py-2 rounded-full bg-[#0071E3] hover:bg-[#0077ED] text-white text-xs font-semibold apple-press cursor-pointer shadow-sm"
                       >
-                        Áp dụng
+                        {editingTask.isNew ? 'Tạo công việc' : 'Lưu thay đổi'}
                       </button>
-                    </form>
-                    <div className="flex items-center justify-between gap-2">
-                      <label className="flex-1 flex items-center justify-center gap-1.5 py-1.5 px-3 rounded-xl bg-white/55 hover:bg-white/80 dark:bg-white/10 dark:hover:bg-white/20 border border-white/65 dark:border-white/15 text-[11px] font-semibold cursor-pointer transition-all">
-                        <Upload className="w-3.5 h-3.5" />
-                        <span>Tải ảnh từ máy</span>
-                        <input
-                          type="file"
-                          accept="image/*"
-                          onChange={handleUploadBg}
-                          className="hidden"
-                        />
+                    </div>
+                  </div>
+                </form>
+              </div>
+            </div>
+          )}
+
+          {/* MODAL: THÊM / SỬA LỊCH TRÌNH THEO NGÀY & GIỜ BẤT KỲ */}
+          {scheduleModal && (
+            <div
+              {...makeBackdropCloseHandlers(() => setScheduleModal(null))}
+              className="fixed inset-0 z-50 bg-slate-950/35 backdrop-blur-md flex items-center justify-center p-4 animate-apple-backdrop"
+            >
+              <div
+                onClick={(e) => e.stopPropagation()}
+                className={`w-full max-w-md rounded-3xl ${GLASS_PANEL} p-5 flex flex-col gap-4 animate-apple-sheet`}
+              >
+                <div className="flex items-center justify-between">
+                  <div>
+                    <h3 className="text-sm font-bold">
+                      {scheduleModal.isNew ? 'Thêm khung giờ mới' : 'Chỉnh sửa khung giờ'}
+                    </h3>
+                    <p className="text-xs text-slate-600 dark:text-slate-300">
+                      Chọn ngày và bất kỳ giờ nào bạn muốn sắp xếp
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setScheduleModal(null)}
+                    className="p-1.5 rounded-xl hover:bg-white/60 dark:hover:bg-white/10 text-slate-500 cursor-pointer"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+
+                <form onSubmit={handleSaveScheduleBlock} className="flex flex-col gap-3">
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <div className="flex flex-col gap-1">
+                      <label className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                        Ngày
                       </label>
-                      {bgPresetId === 'custom' && customBgUrl && (
+                      <DateInput
+                        value={scheduleModal.date}
+                        onChange={(e) =>
+                          setScheduleModal((prev) => ({
+                            ...prev,
+                            date: e.target.value || selectedDate,
+                          }))
+                        }
+                        aria-label="Ngày lịch trình"
+                        className="w-full px-3 py-2 rounded-xl bg-white/65 dark:bg-white/10 border border-white/70 dark:border-white/20 text-xs font-medium focus-within:border-indigo-400"
+                      />
+                    </div>
+                    <div className="flex flex-col gap-1">
+                      <label className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                        Giờ bắt đầu
+                      </label>
+                      <TimeInput24
+                        value={scheduleModal.hour}
+                        onChange={(nextHour) =>
+                          setScheduleModal((prev) => ({ ...prev, hour: nextHour }))
+                        }
+                        className="w-full px-3 py-2 rounded-xl bg-white/65 dark:bg-white/10 border border-white/70 dark:border-white/20 text-xs focus-within:border-indigo-400"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="flex flex-col gap-1">
+                    <label className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                      Nội dung lịch trình
+                    </label>
+                    <input
+                      type="text"
+                      autoFocus
+                      value={scheduleModal.title}
+                      onChange={(e) =>
+                        setScheduleModal((prev) => ({ ...prev, title: e.target.value }))
+                      }
+                      placeholder="Ví dụ: Deep Work, Họp team, Chạy bộ..."
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-white/65 dark:bg-white/10 border border-white/70 dark:border-white/20 text-xs focus:outline-none focus:border-indigo-400"
+                    />
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                    <div className="flex items-center gap-1.5">
+                      {PROJECTS.map((p) => (
                         <button
-                          onClick={() => {
-                            setCustomBgUrl('');
-                            setBgPresetId('aqua-lavender');
-                            commitPreferencesToServer({
-                              customBgUrl: '',
-                              bgPresetId: 'aqua-lavender',
-                            });
-                          }}
-                          className="py-1.5 px-2.5 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 text-rose-700 dark:text-rose-300 text-[11px] font-semibold cursor-pointer"
+                          type="button"
+                          key={p.id}
+                          onClick={() =>
+                            setScheduleModal((prev) => ({ ...prev, projectId: p.id }))
+                          }
+                          className={`px-2.5 py-1 rounded-full text-[11px] font-medium flex items-center gap-1.5 border cursor-pointer transition-all ${scheduleModal.projectId === p.id
+                            ? 'border-indigo-400 bg-white/80 dark:bg-white/20 text-indigo-700 dark:text-white'
+                            : 'border-white/60 dark:border-white/15 bg-white/35 dark:bg-white/5 text-slate-600 dark:text-slate-300'
+                            }`}
                         >
-                          Xóa ảnh
+                          <span className={`w-2 h-2 rounded-full ${p.dotClass}`} />
+                          {p.name}
                         </button>
+                      ))}
+                    </div>
+
+                    <div className="flex items-center gap-2 ml-auto">
+                      {!scheduleModal.isNew && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleRemoveScheduleBlock(scheduleModal.id, scheduleModal.date)
+                          }
+                          className="px-3 py-1.5 rounded-full bg-rose-500/15 hover:bg-rose-500/25 text-rose-600 dark:text-rose-300 text-xs font-semibold cursor-pointer"
+                        >
+                          Xóa
+                        </button>
+                      )}
+                      <button
+                        type="submit"
+                        className="px-4 py-1.5 rounded-full bg-[#0071E3] hover:bg-[#0077ED] text-white text-xs font-semibold cursor-pointer shadow-sm apple-press"
+                      >
+                        {scheduleModal.isNew ? 'Lưu lịch' : 'Cập nhật'}
+                      </button>
+                    </div>
+                  </div>
+                </form>
+
+                {scheduleModal.isNew && (
+                  <div className="border-t border-white/50 dark:border-white/10 pt-3 flex flex-col gap-2">
+                    <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                      Hoặc gán nhanh Task chưa xong vào {scheduleModal.hour || 'giờ đã chọn'}
+                    </span>
+                    <div className="max-h-36 overflow-y-auto liquid-scroll flex flex-col gap-1.5">
+                      {tasks
+                        .filter((t) => !t.done)
+                        .map((t) => (
+                          <button
+                            type="button"
+                            key={t.id}
+                            onClick={() =>
+                              createOrUpdateScheduleBlock({
+                                isNew: true,
+                                date: scheduleModal.date,
+                                hour: scheduleModal.hour,
+                                title: t.title,
+                                projectId: t.projectId,
+                                duration: scheduleModal.duration || t.duration || '45p',
+                                taskId: t.id,
+                              })
+                            }
+                            className="text-left px-3 py-2 rounded-xl bg-white/50 hover:bg-white/80 dark:bg-white/5 dark:hover:bg-white/15 border border-white/60 dark:border-white/15 text-xs flex items-center justify-between gap-2 transition-all cursor-pointer"
+                          >
+                            <span className="break-words [overflow-wrap:anywhere] line-clamp-2 font-medium flex-1 min-w-0">{t.title}</span>
+                            <span className="text-[10px] text-slate-500 dark:text-slate-400 shrink-0">
+                              {projectMap[t.projectId]?.name}
+                            </span>
+                          </button>
+                        ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* MODAL: TẠO / CHỈNH SỬA MỤC TIÊU TRỌNG TÂM */}
+          {editingGoal && (
+            <div
+              {...makeBackdropCloseHandlers(() => setEditingGoal(null))}
+              className="fixed inset-0 z-50 bg-slate-950/35 backdrop-blur-md flex items-center justify-center p-4 animate-apple-backdrop"
+            >
+              <div
+                onClick={(e) => e.stopPropagation()}
+                className={`w-full max-w-md rounded-3xl ${GLASS_PANEL} p-5 flex flex-col gap-4 animate-apple-sheet`}
+              >
+                <div className="flex items-center justify-between">
+                  <div>
+                    <h3 className="text-sm font-bold">
+                      {editingGoal.isNew ? 'Thêm mục tiêu trọng tâm' : 'Chỉnh sửa mục tiêu'}
+                    </h3>
+                    <p className="text-xs text-slate-600 dark:text-slate-300">
+                      Áp dụng cho ngày {formatDateDDMMYYYY(editingGoal.date)}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setEditingGoal(null)}
+                    className="p-1.5 rounded-xl hover:bg-white/60 dark:hover:bg-white/10 text-slate-500 cursor-pointer"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+
+                <form onSubmit={handleSaveGoal} className="flex flex-col gap-3">
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <div className="flex flex-col gap-1">
+                      <label className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                        Nhãn mục tiêu
+                      </label>
+                      <input
+                        type="text"
+                        value={editingGoal.label}
+                        onChange={(e) =>
+                          setEditingGoal((prev) => ({ ...prev, label: e.target.value }))
+                        }
+                        placeholder="Mục tiêu #1"
+                        className="w-full px-3 py-2 rounded-xl bg-white/65 dark:bg-white/10 border border-white/70 dark:border-white/20 text-xs focus:outline-none focus:border-indigo-400"
+                      />
+                    </div>
+                    <div className="flex flex-col gap-1">
+                      <label className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                        Ngày áp dụng
+                      </label>
+                      <DateInput
+                        value={editingGoal.date}
+                        onChange={(e) =>
+                          setEditingGoal((prev) => ({
+                            ...prev,
+                            date: e.target.value || selectedDate,
+                          }))
+                        }
+                        aria-label="Ngày áp dụng mục tiêu"
+                        className="w-full px-3 py-2 rounded-xl bg-white/65 dark:bg-white/10 border border-white/70 dark:border-white/20 text-xs focus-within:border-indigo-400"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="flex flex-col gap-1">
+                    <label className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                      Nội dung mục tiêu
+                    </label>
+                    <input
+                      type="text"
+                      autoFocus
+                      required
+                      value={editingGoal.title}
+                      onChange={(e) =>
+                        setEditingGoal((prev) => ({ ...prev, title: e.target.value }))
+                      }
+                      placeholder="Nhập mục tiêu quan trọng nhất..."
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-white/65 dark:bg-white/10 border border-white/70 dark:border-white/20 text-xs focus:outline-none focus:border-indigo-400"
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <div className="flex flex-col gap-1">
+                      <label className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                        Mức độ ưu tiên
+                      </label>
+                      <select
+                        value={editingGoal.priority}
+                        onChange={(e) =>
+                          setEditingGoal((prev) => ({ ...prev, priority: e.target.value }))
+                        }
+                        className="w-full px-3 py-2 rounded-xl bg-white/65 dark:bg-white/10 border border-white/70 dark:border-white/20 text-xs focus:outline-none cursor-pointer"
+                      >
+                        <option value="Cao" className="bg-white dark:bg-slate-900">Cao</option>
+                        <option value="Trung bình" className="bg-white dark:bg-slate-900">Trung bình</option>
+                        <option value="Thấp" className="bg-white dark:bg-slate-900">Thấp</option>
+                      </select>
+                    </div>
+                    <div className="flex flex-col gap-1">
+                      <label className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                        Ghi chú thời gian
+                      </label>
+                      <input
+                        type="text"
+                        value={editingGoal.timeHint}
+                        onChange={(e) =>
+                          setEditingGoal((prev) => ({ ...prev, timeHint: e.target.value }))
+                        }
+                        placeholder="Ví dụ: 09:00 – 11:00"
+                        className="w-full px-3 py-2 rounded-xl bg-white/65 dark:bg-white/10 border border-white/70 dark:border-white/20 text-xs focus:outline-none focus:border-indigo-400"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                    <div className="flex items-center gap-1.5">
+                      {PROJECTS.map((p) => (
+                        <button
+                          type="button"
+                          key={p.id}
+                          onClick={() =>
+                            setEditingGoal((prev) => ({ ...prev, projectId: p.id }))
+                          }
+                          className={`px-2.5 py-1 rounded-full text-[11px] font-medium flex items-center gap-1.5 border cursor-pointer transition-all ${editingGoal.projectId === p.id
+                            ? 'border-indigo-400 bg-white/80 dark:bg-white/20 text-indigo-700 dark:text-white'
+                            : 'border-white/60 dark:border-white/15 bg-white/35 dark:bg-white/5 text-slate-600 dark:text-slate-300'
+                            }`}
+                        >
+                          <span className={`w-2 h-2 rounded-full ${p.dotClass}`} />
+                          {p.name}
+                        </button>
+                      ))}
+                    </div>
+
+                    <div className="flex items-center gap-2 ml-auto">
+                      {!editingGoal.isNew && (
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteGoal(editingGoal.id, editingGoal.date)}
+                          className="px-3 py-1.5 rounded-full bg-rose-500/15 hover:bg-rose-500/25 text-rose-600 dark:text-rose-300 text-xs font-semibold cursor-pointer"
+                        >
+                          Xóa
+                        </button>
+                      )}
+                      <button
+                        type="submit"
+                        className="px-4 py-1.5 rounded-full bg-[#0071E3] hover:bg-[#0077ED] text-white text-xs font-semibold cursor-pointer shadow-sm apple-press"
+                      >
+                        {editingGoal.isNew ? 'Tạo mục tiêu' : 'Lưu thay đổi'}
+                      </button>
+                    </div>
+                  </div>
+                </form>
+              </div>
+            </div>
+          )}
+
+          {/* MODAL: TÌM KIẾM NHANH CMD + K */}
+          <SearchModal
+            open={searchOpen}
+            query={searchQuery}
+            onQueryChange={setSearchQuery}
+            tasks={searchResults.tasks}
+            notes={searchResults.notes}
+            projectMap={projectMap}
+            priorityStyles={PRIORITY_STYLES}
+            todayKey={systemTodayKey}
+            backdropHandlers={makeBackdropCloseHandlers(() => setSearchOpen(false))}
+            onSelectTask={(t) => {
+              if (t?.date) setSelectedDate(t.date);
+              setActiveTab('today');
+              setSearchOpen(false);
+            }}
+            onSelectNote={(n) => {
+              setActiveNoteId(n.id);
+              setActiveTab('notes');
+              setMobileNoteView('editor');
+              setSearchOpen(false);
+            }}
+            onClose={() => setSearchOpen(false)}
+          />
+
+        </>
+      )}
+
+      {/* POPOVER: TÙY CHỈNH KÍNH LỎNG & NỀN */}
+      {appearanceOpen && (
+        <div
+          className={`fixed top-[68px] lg:top-[76px] left-3 right-3 sm:left-auto sm:right-6 ${sessionUser ? 'lg:right-[360px]' : 'lg:right-4'
+            } z-40 sm:w-[356px] max-h-[calc(100vh-96px)] overflow-y-auto liquid-scroll rounded-2xl ${GLASS_PANEL} p-4 flex flex-col gap-4 animate-apple-sheet`}
+        >
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <SlidersHorizontal className="w-4 h-4 text-indigo-600 dark:text-indigo-300" />
+              <h3 className="text-xs font-bold tracking-tight">Giao diện & Hình nền</h3>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <button
+                onClick={() => {
+                  setGlassOpacity(45);
+                  setGlassBlur(32);
+                  setBgPresetId('aqua-lavender');
+                  setCustomBgUrl('');
+                  setCustomBgType('image');
+                  setCustomUrlInput('');
+                  setLiveBgEffect('none');
+                  setUseAvatarTheme(false);
+                  deleteLocalBgVideo(sessionUser?.id || 'guest').catch(() => { });
+                  commitPreferencesToServer({
+                    glassOpacity: 45,
+                    glassBlur: 32,
+                    bgPresetId: 'aqua-lavender',
+                    customBgUrl: '',
+                    customBgType: 'image',
+                    liveBgEffect: 'none',
+                    useAvatarTheme: false,
+                  });
+                  showToast('Đã khôi phục mặc định');
+                }}
+                title="Khôi phục mặc định"
+                className="text-[11px] font-medium px-2 py-1 rounded-lg hover:bg-white/50 dark:hover:bg-white/10 text-slate-600 dark:text-slate-300 cursor-pointer"
+              >
+                Mặc định
+              </button>
+              <button
+                onClick={() => setAppearanceOpen(false)}
+                className="p-1 rounded-lg hover:bg-white/50 dark:hover:bg-white/10 text-slate-500 cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+
+          {/* Độ trong suốt kính */}
+          <div className="flex flex-col gap-2 rounded-xl bg-white/40 dark:bg-white/5 border border-white/55 dark:border-white/10 p-3">
+            <div className="flex items-center justify-between text-[11px]">
+              <span className="font-semibold text-slate-700 dark:text-slate-200">
+                Độ trong suốt hiệu ứng
+              </span>
+              <span className="font-mono-timer font-semibold text-indigo-700 dark:text-indigo-300">
+                {Math.max(10, Math.min(85, 100 - glassOpacity))}% trong suốt
+              </span>
+            </div>
+            <div className="relative h-6 flex items-center touch-none select-none">
+              <div className="w-full h-1.5 rounded-full bg-slate-900/12 dark:bg-white/15 overflow-hidden">
+                <div
+                  className="h-full rounded-full bg-indigo-600 dark:bg-indigo-400 ff-accent-bg"
+                  style={{
+                    width: `${Math.max(0, Math.min(100, ((100 - glassOpacity - 10) / 75) * 100))}%`,
+                  }}
+                />
+              </div>
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-4 h-4 rounded-full bg-white border-2 border-indigo-600 dark:border-indigo-400 ff-accent-border shadow-md"
+                style={{
+                  left: `${Math.max(0, Math.min(100, ((100 - glassOpacity - 10) / 75) * 100))}%`,
+                }}
+              />
+              <input
+                type="range"
+                min={10}
+                max={85}
+                step={1}
+                value={Math.max(10, Math.min(85, 100 - glassOpacity))}
+                aria-label="Độ trong suốt hiệu ứng"
+                onPointerDown={beginPrefDrag}
+                onTouchStart={beginPrefDrag}
+                onChange={(e) => {
+                  prefDirtyAtRef.current = Date.now();
+                  setGlassOpacity(100 - Number(e.target.value));
+                }}
+                className="absolute inset-0 w-full h-full opacity-0 cursor-pointer touch-none"
+              />
+            </div>
+            <div className="flex items-center justify-between gap-1.5 pt-0.5">
+              {[
+                { label: 'Mờ đục', opacity: 72 },
+                { label: 'Chuẩn', opacity: 45 },
+                { label: 'Trong veo', opacity: 20 },
+              ].map((preset) => (
+                <button
+                  key={preset.label}
+                  onClick={() => {
+                    prefDirtyAtRef.current = Date.now();
+                    setGlassOpacity(preset.opacity);
+                  }}
+                  className={`flex-1 py-1 rounded-lg text-[10px] font-semibold border transition-all cursor-pointer ${Math.abs(glassOpacity - preset.opacity) <= 3
+                    ? 'bg-indigo-600/90 ff-accent-bg text-white border-indigo-400 ff-accent-border'
+                    : 'bg-white/50 hover:bg-white/75 dark:bg-white/10 dark:hover:bg-white/20 border-white/60 dark:border-white/15 text-slate-700 dark:text-slate-200'
+                    }`}
+                >
+                  {preset.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Độ nhòe kính (Backdrop Blur) */}
+          <div className="flex flex-col gap-1.5 rounded-xl bg-white/40 dark:bg-white/5 border border-white/55 dark:border-white/10 p-3">
+            <div className="flex items-center justify-between text-[11px]">
+              <span className="font-semibold text-slate-700 dark:text-slate-200">
+                Độ nhòe kính (Blur)
+              </span>
+              <span className="font-mono-timer font-semibold text-indigo-700 dark:text-indigo-300">
+                {glassBlur}px
+              </span>
+            </div>
+            <div className="relative h-6 flex items-center touch-none select-none">
+              <div className="w-full h-1.5 rounded-full bg-slate-900/12 dark:bg-white/15 overflow-hidden">
+                <div
+                  className="h-full rounded-full bg-indigo-600 dark:bg-indigo-400 ff-accent-bg"
+                  style={{
+                    width: `${Math.max(0, Math.min(100, (glassBlur / 48) * 100))}%`,
+                  }}
+                />
+              </div>
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-4 h-4 rounded-full bg-white border-2 border-indigo-600 dark:border-indigo-400 ff-accent-border shadow-md"
+                style={{
+                  left: `${Math.max(0, Math.min(100, (glassBlur / 48) * 100))}%`,
+                }}
+              />
+              <input
+                type="range"
+                min={0}
+                max={48}
+                step={1}
+                value={Math.max(0, Math.min(48, glassBlur))}
+                aria-label="Độ nhòe kính"
+                onPointerDown={beginPrefDrag}
+                onTouchStart={beginPrefDrag}
+                onChange={(e) => {
+                  prefDirtyAtRef.current = Date.now();
+                  setGlassBlur(Number(e.target.value));
+                }}
+                className="absolute inset-0 w-full h-full opacity-0 cursor-pointer touch-none"
+              />
+            </div>
+          </div>
+
+          {/* Hiệu ứng hình nền động */}
+          <div className="flex flex-col gap-1.5">
+            <span className="text-[11px] font-semibold text-slate-700 dark:text-slate-200">
+              Hiệu ứng nền động
+            </span>
+            <div className="flex flex-wrap gap-1.5">
+              {LIVE_BG_EFFECTS.map((ef) => {
+                const active = liveBgEffect === ef.id;
+                return (
+                  <button
+                    key={ef.id}
+                    type="button"
+                    onClick={() => {
+                      setLiveBgEffect(ef.id);
+                      commitPreferencesToServer({ liveBgEffect: ef.id });
+                    }}
+                    className={`px-2.5 py-1 rounded-full text-[10.5px] font-semibold border transition-all cursor-pointer ${active
+                        ? 'bg-indigo-600/90 ff-accent-bg text-white border-indigo-400 ff-accent-border shadow-xs'
+                        : 'bg-white/50 hover:bg-white/80 dark:bg-white/10 dark:hover:bg-white/20 border-white/65 dark:border-white/15 text-slate-700 dark:text-slate-200'
+                      }`}
+                  >
+                    {ef.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Thay đổi nền */}
+          <div className="flex flex-col gap-2">
+            <span className="text-[11px] font-semibold text-slate-700 dark:text-slate-200">
+              Nền màu cơ bản
+            </span>
+            <div className="grid grid-cols-3 gap-2">
+              {BG_PRESETS.map((p) => {
+                const selected = bgPresetId === p.id;
+                return (
+                  <button
+                    key={p.id}
+                    onClick={() => {
+                      setBgPresetId(p.id);
+                      setUseAvatarTheme(false);
+                      commitPreferencesToServer({
+                        bgPresetId: p.id,
+                        useAvatarTheme: false,
+                      });
+                    }}
+                    className={`group flex flex-col gap-1 p-1.5 rounded-xl border text-left transition-all cursor-pointer ${selected && !useAvatarTheme
+                      ? 'border-indigo-500 ff-accent-border bg-white/75 dark:bg-white/20 shadow-sm'
+                      : 'border-white/60 dark:border-white/15 bg-white/35 hover:bg-white/60 dark:bg-white/5 dark:hover:bg-white/10'
+                      }`}
+                  >
+                    <div
+                      className="w-full h-8 rounded-lg border border-white/50 shadow-inner"
+                      style={{ background: p.swatch }}
+                    />
+                    <span className="text-[10px] font-medium truncate w-full text-slate-800 dark:text-slate-200">
+                      {p.name}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Ảnh hoặc Video nền tùy chỉnh (URL hoặc Upload) */}
+          <div className="flex flex-col gap-2 border-t border-white/45 dark:border-white/10 pt-3">
+            <div className="flex items-center justify-between gap-2">
+              <span className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-700 dark:text-slate-200">
+                <ImageIcon className="w-3.5 h-3.5 text-indigo-500" />
+                Ảnh / Video nền tùy chỉnh
+              </span>
+              <div className="flex items-center gap-1 text-[9.5px] font-semibold">
+                {[
+                  { id: 'auto', label: 'Tự nhận' },
+                  { id: 'image', label: 'Ảnh' },
+                  { id: 'video', label: 'Video' },
+                ].map((k) => (
+                  <button
+                    key={k.id}
+                    type="button"
+                    onClick={() => setCustomUrlMediaKind(k.id)}
+                    className={`px-1.5 py-0.5 rounded-md border cursor-pointer ${customUrlMediaKind === k.id
+                        ? 'bg-indigo-600/90 ff-accent-bg text-white border-transparent'
+                        : 'bg-white/50 dark:bg-white/10 border-white/60 dark:border-white/15 text-slate-600 dark:text-slate-300'
+                      }`}
+                  >
+                    {k.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <form onSubmit={handleApplyCustomUrl} className="flex items-center gap-1.5">
+              <input
+                type="url"
+                value={customUrlInput}
+                onChange={(e) => setCustomUrlInput(e.target.value)}
+                placeholder="Dán link ảnh hoặc video (.mp4, .webm)..."
+                className="flex-1 min-w-0 px-2.5 py-1.5 rounded-xl bg-white/55 dark:bg-white/10 border border-white/65 dark:border-white/15 text-[11px] placeholder:text-slate-500 dark:placeholder:text-slate-400 focus:outline-none focus:border-indigo-400"
+              />
+              <button
+                type="submit"
+                className="px-2.5 py-1.5 rounded-xl bg-indigo-600/90 hover:bg-indigo-600 ff-accent-bg text-white text-[11px] font-semibold cursor-pointer shrink-0"
+              >
+                Áp dụng
+              </button>
+            </form>
+            <div className="flex items-center justify-between gap-2">
+              <label className="flex-1 flex items-center justify-center gap-1.5 py-1.5 px-3 rounded-xl bg-white/55 hover:bg-white/80 dark:bg-white/10 dark:hover:bg-white/20 border border-white/65 dark:border-white/15 text-[11px] font-semibold cursor-pointer transition-all">
+                <Upload className="w-3.5 h-3.5" />
+                <span>Tải ảnh / video từ máy</span>
+                <input
+                  type="file"
+                  accept="image/*,video/mp4,video/webm,video/ogg,video/*"
+                  onChange={handleUploadBg}
+                  className="hidden"
+                />
+              </label>
+              {bgPresetId === 'custom' && customBgUrl && (
+                <button
+                  type="button"
+                  onClick={handleClearCustomBg}
+                  className="py-1.5 px-2.5 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 text-rose-700 dark:text-rose-300 text-[11px] font-semibold cursor-pointer"
+                >
+                  Xóa nền
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL: TÙY CHỈNH PROFILE CÁ NHÂN */}
+      {profileOpen && sessionUser && (
+        <div
+          {...makeBackdropCloseHandlers(() => setProfileOpen(false))}
+          className="fixed inset-0 z-50 bg-slate-950/35 backdrop-blur-md flex items-center justify-center p-4 animate-apple-backdrop"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className={`w-full max-w-md max-h-[calc(100vh-32px)] overflow-y-auto liquid-scroll rounded-3xl ${GLASS_PANEL} p-5 flex flex-col gap-4 animate-apple-sheet`}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                  Tùy chỉnh hồ sơ cá nhân
+                </h3>
+                <p className="text-[11.5px] text-slate-500 dark:text-slate-400">
+                  Cập nhật ảnh đại diện, tên hiển thị, vai trò và bảo mật
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setProfileOpen(false)}
+                aria-label="Đóng hồ sơ cá nhân"
+                className="p-1.5 rounded-xl hover:bg-white/60 dark:hover:bg-white/10 text-slate-500 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveProfile} className="flex flex-col gap-3.5">
+              {/* Avatar Preview + Actions */}
+              <div className="rounded-2xl bg-white/45 dark:bg-white/[0.06] border border-white/65 dark:border-white/15 p-3.5 flex items-center gap-3.5">
+                {renderUserAvatar(
+                  {
+                    name: profileDraft.name || sessionUser.name,
+                    email: sessionUser.email,
+                    avatarBg: profileDraft.avatarBg,
+                    avatarUrl: profileDraft.avatarUrl,
+                  },
+                  'w-16 h-16 ring-2 ring-white/80 dark:ring-white/20',
+                  'text-xl'
+                )}
+                <div className="min-w-0 flex-1 flex flex-col gap-2">
+                  <div className="min-w-0">
+                    <div className="text-xs font-bold text-slate-900 dark:text-white truncate">
+                      {profileDraft.name || sessionUser.name}
+                    </div>
+                    <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate flex items-center gap-1.5">
+                      <span className="truncate">{sessionUser.email}</span>
+                      {sessionUser.authProvider === 'google' && (
+                        <span className="px-1.5 py-0.5 rounded-full bg-indigo-500/15 text-indigo-700 dark:text-indigo-200 text-[9.5px] font-bold shrink-0">
+                          Google
+                        </span>
                       )}
                     </div>
                   </div>
-                </div>
-              )}
-
-              {/* MODAL: TÙY CHỈNH PROFILE CÁ NHÂN */}
-              {profileOpen && sessionUser && (
-                <div
-                  onClick={() => setProfileOpen(false)}
-                  className="fixed inset-0 z-50 bg-slate-950/35 backdrop-blur-md flex items-center justify-center p-4 animate-apple-backdrop"
-                >
-                  <div
-                    onClick={(e) => e.stopPropagation()}
-                    className={`w-full max-w-md max-h-[calc(100vh-32px)] overflow-y-auto liquid-scroll rounded-3xl ${GLASS_PANEL} p-5 flex flex-col gap-4 animate-apple-sheet`}
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <div>
-                        <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-                          Tùy chỉnh hồ sơ cá nhân
-                        </h3>
-                        <p className="text-[11.5px] text-slate-500 dark:text-slate-400">
-                          Cập nhật ảnh đại diện, tên hiển thị, vai trò và bảo mật
-                        </p>
-                      </div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <label className="px-2.5 py-1 rounded-full bg-white/75 hover:bg-white dark:bg-white/10 dark:hover:bg-white/20 border border-white/75 dark:border-white/15 text-[10.5px] font-semibold text-indigo-700 dark:text-indigo-200 inline-flex items-center gap-1 cursor-pointer apple-press">
+                      <Camera className="w-3 h-3" />
+                      <span>Tải ảnh</span>
+                      <input
+                        type="file"
+                        accept="image/*"
+                        onChange={handleAvatarFileUpload}
+                        className="hidden"
+                      />
+                    </label>
+                    {profileDraft.avatarUrl && (
                       <button
                         type="button"
-                        onClick={() => setProfileOpen(false)}
-                        aria-label="Đóng hồ sơ cá nhân"
-                        className="p-1.5 rounded-xl hover:bg-white/60 dark:hover:bg-white/10 text-slate-500 cursor-pointer"
+                        onClick={() => setProfileDraft((prev) => ({ ...prev, avatarUrl: '' }))}
+                        className="px-2.5 py-1 rounded-full bg-rose-500/15 hover:bg-rose-500/25 text-rose-700 dark:text-rose-300 text-[10.5px] font-semibold cursor-pointer apple-press"
                       >
-                        <X className="w-4 h-4" />
+                        Xóa ảnh
                       </button>
-                    </div>
+                    )}
+                  </div>
+                </div>
+              </div>
 
-                    <form onSubmit={handleSaveProfile} className="flex flex-col gap-3.5">
-                      {/* Avatar Preview + Actions */}
-                      <div className="rounded-2xl bg-white/45 dark:bg-white/[0.06] border border-white/65 dark:border-white/15 p-3.5 flex items-center gap-3.5">
-                        {renderUserAvatar(
-                          {
-                            name: profileDraft.name || sessionUser.name,
-                            email: sessionUser.email,
-                            avatarBg: profileDraft.avatarBg,
-                            avatarUrl: profileDraft.avatarUrl,
-                          },
-                          'w-16 h-16 ring-2 ring-white/80 dark:ring-white/20',
-                          'text-xl'
+              {/* Avatar Gradient Swatches & Theme Sync */}
+              <div className="flex flex-col gap-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-semibold text-slate-700 dark:text-slate-200">
+                    Màu nền Avatar mặc định
+                  </span>
+                  <span className="text-[10.5px] font-medium text-slate-500 dark:text-slate-400">
+                    {(AVATAR_BG_PRESETS.find((p) => p.cls === profileDraft.avatarBg) || AVATAR_BG_PRESETS[0]).label}
+                  </span>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  {AVATAR_BG_PRESETS.map((g) => {
+                    const selected = profileDraft.avatarBg === g.cls;
+                    return (
+                      <button
+                        type="button"
+                        key={g.id}
+                        title={g.label}
+                        onClick={() =>
+                          setProfileDraft((prev) => ({ ...prev, avatarBg: g.cls }))
+                        }
+                        className={`w-7 h-7 rounded-full bg-gradient-to-br ${g.cls} flex items-center justify-center cursor-pointer transition-transform apple-press ${selected
+                          ? 'ring-2 ring-offset-2 ring-[#0071E3] scale-110'
+                          : 'opacity-80 hover:opacity-100'
+                          }`}
+                      >
+                        {selected && <Check className="w-3.5 h-3.5 text-white" />}
+                      </button>
+                    );
+                  })}
+                </div>
+                <label className="mt-0.5 flex items-center justify-between gap-2.5 px-3 py-2 rounded-2xl bg-white/45 dark:bg-white/5 border border-white/65 dark:border-white/10 cursor-pointer select-none">
+                  <div className="min-w-0">
+                    <span className="block text-[11.5px] font-semibold text-slate-800 dark:text-slate-100">
+                      Đổi chủ đề theo màu đã chọn
+                    </span>
+                    <span className="block text-[10px] text-slate-500 dark:text-slate-400">
+                      Áp dụng màu này cho nút bấm, thanh trượt và màu nền trang
+                    </span>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={Boolean(profileDraft.useAvatarTheme)}
+                    onChange={(e) =>
+                      setProfileDraft((prev) => ({
+                        ...prev,
+                        useAvatarTheme: e.target.checked,
+                      }))
+                    }
+                    className="sr-only"
+                  />
+                  <span
+                    aria-hidden="true"
+                    className={`relative w-9 h-5 rounded-full transition-colors shrink-0 ${profileDraft.useAvatarTheme
+                        ? 'bg-[#0071E3]'
+                        : 'bg-slate-300 dark:bg-white/20'
+                      }`}
+                  >
+                    <span
+                      className={`absolute top-0.5 left-0.5 w-4 h-4 rounded-full bg-white shadow-sm transition-transform ${profileDraft.useAvatarTheme ? 'translate-x-4' : 'translate-x-0'
+                        }`}
+                    />
+                  </span>
+                </label>
+              </div>
+
+              {/* Avatar Image Link */}
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-200 mb-1">
+                  Link ảnh đại diện (tùy chọn)
+                </label>
+                <input
+                  type="text"
+                  value={profileDraft.avatarUrl}
+                  onChange={(e) =>
+                    setProfileDraft((prev) => ({ ...prev, avatarUrl: e.target.value }))
+                  }
+                  placeholder="https://... hoặc tải ảnh từ máy ở trên"
+                  className="w-full px-3 py-2 rounded-2xl bg-white/65 dark:bg-white/10 border border-white/70 dark:border-white/15 text-xs focus:outline-none focus:border-indigo-400"
+                />
+              </div>
+
+              {/* Name + Role */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-200 mb-1">
+                    Tên hiển thị
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={profileDraft.name}
+                    onChange={(e) =>
+                      setProfileDraft((prev) => ({ ...prev, name: e.target.value }))
+                    }
+                    placeholder="Tên của bạn..."
+                    aria-label="Tên hiển thị"
+                    className="w-full px-3 py-2 rounded-2xl bg-white/65 dark:bg-white/10 border border-white/70 dark:border-white/15 text-xs focus:outline-none focus:border-indigo-400"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-200 mb-1">
+                    Vai trò / Chức danh
+                  </label>
+                  <input
+                    type="text"
+                    value={profileDraft.role}
+                    onChange={(e) =>
+                      setProfileDraft((prev) => ({ ...prev, role: e.target.value }))
+                    }
+                    placeholder="Vd: Designer, Sinh viên..."
+                    aria-label="Vai trò"
+                    className="w-full px-3 py-2 rounded-2xl bg-white/65 dark:bg-white/10 border border-white/70 dark:border-white/15 text-xs focus:outline-none focus:border-indigo-400"
+                  />
+                </div>
+              </div>
+
+              {/* Bio */}
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-200 mb-1">
+                  Giới thiệu ngắn / Châm ngôn
+                </label>
+                <textarea
+                  rows={2}
+                  maxLength={220}
+                  value={profileDraft.bio}
+                  onChange={(e) =>
+                    setProfileDraft((prev) => ({ ...prev, bio: e.target.value }))
+                  }
+                  placeholder="Mục tiêu hoặc câu nhắc tạo cảm hứng mỗi ngày..."
+                  aria-label="Giới thiệu ngắn"
+                  className="w-full resize-none px-3 py-2 rounded-2xl bg-white/65 dark:bg-white/10 border border-white/70 dark:border-white/15 text-xs focus:outline-none focus:border-indigo-400"
+                />
+              </div>
+
+              {/* Change / Set Password (Remote Synced Users) */}
+              {isRemoteSyncReady && (
+                <div className="flex flex-col">
+                  <button
+                    type="button"
+                    onClick={() => setProfilePasswordOpen((o) => !o)}
+                    className="self-start text-[11px] font-semibold text-indigo-700 dark:text-indigo-300 hover:underline flex items-center gap-1 cursor-pointer"
+                  >
+                    <span>
+                      {sessionUser.hasPassword === false
+                        ? '+ Đặt mật khẩu đăng nhập bằng email'
+                        : 'Đổi mật khẩu tài khoản'}
+                    </span>
+                  </button>
+                  <div
+                    className="apple-collapse"
+                    data-open={profilePasswordOpen ? 'true' : 'false'}
+                    aria-hidden={!profilePasswordOpen}
+                  >
+                    <div className="apple-collapse-inner">
+                      <div className="pt-2 grid grid-cols-1 gap-2">
+                        {sessionUser.hasPassword !== false && (
+                          <input
+                            type="password"
+                            value={profileDraft.currentPassword}
+                            onChange={(e) =>
+                              setProfileDraft((prev) => ({
+                                ...prev,
+                                currentPassword: e.target.value,
+                              }))
+                            }
+                            placeholder="Mật khẩu hiện tại..."
+                            className="w-full px-3 py-2 rounded-2xl bg-white/65 dark:bg-white/10 border border-white/70 dark:border-white/15 text-xs focus:outline-none focus:border-indigo-400"
+                          />
                         )}
-                        <div className="min-w-0 flex-1 flex flex-col gap-2">
-                          <div className="min-w-0">
-                            <div className="text-xs font-bold text-slate-900 dark:text-white truncate">
-                              {profileDraft.name || sessionUser.name}
-                            </div>
-                            <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate flex items-center gap-1.5">
-                              <span className="truncate">{sessionUser.email}</span>
-                              {sessionUser.authProvider === 'google' && (
-                                <span className="px-1.5 py-0.5 rounded-full bg-indigo-500/15 text-indigo-700 dark:text-indigo-200 text-[9.5px] font-bold shrink-0">
-                                  Google
-                                </span>
-                              )}
-                            </div>
-                          </div>
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <label className="px-2.5 py-1 rounded-full bg-white/75 hover:bg-white dark:bg-white/10 dark:hover:bg-white/20 border border-white/75 dark:border-white/15 text-[10.5px] font-semibold text-indigo-700 dark:text-indigo-200 inline-flex items-center gap-1 cursor-pointer apple-press">
-                              <Camera className="w-3 h-3" />
-                              <span>Tải ảnh</span>
-                              <input
-                                type="file"
-                                accept="image/*"
-                                onChange={handleAvatarFileUpload}
-                                className="hidden"
-                              />
-                            </label>
-                            {profileDraft.avatarUrl && (
-                              <button
-                                type="button"
-                                onClick={() => setProfileDraft((prev) => ({ ...prev, avatarUrl: '' }))}
-                                className="px-2.5 py-1 rounded-full bg-rose-500/15 hover:bg-rose-500/25 text-rose-700 dark:text-rose-300 text-[10.5px] font-semibold cursor-pointer apple-press"
-                              >
-                                Xóa ảnh
-                              </button>
-                            )}
-                          </div>
-                        </div>
-                      </div>
-
-                      {/* Avatar Gradient Swatches */}
-                      <div className="flex flex-col gap-1.5">
-                        <span className="text-[11px] font-semibold text-slate-700 dark:text-slate-200">
-                          Màu nền Avatar mặc định
-                        </span>
-                        <div className="flex flex-wrap items-center gap-2">
-                          {AVATAR_BG_PRESETS.map((g) => {
-                            const selected = profileDraft.avatarBg === g.cls;
-                            return (
-                              <button
-                                type="button"
-                                key={g.id}
-                                title={g.label}
-                                onClick={() =>
-                                  setProfileDraft((prev) => ({ ...prev, avatarBg: g.cls }))
-                                }
-                                className={`w-7 h-7 rounded-full bg-gradient-to-br ${g.cls} flex items-center justify-center cursor-pointer transition-transform apple-press ${selected
-                                    ? 'ring-2 ring-offset-2 ring-[#0071E3] scale-110'
-                                    : 'opacity-80 hover:opacity-100'
-                                  }`}
-                              >
-                                {selected && <Check className="w-3.5 h-3.5 text-white" />}
-                              </button>
-                            );
-                          })}
-                        </div>
-                      </div>
-
-                      {/* Avatar Image Link */}
-                      <div>
-                        <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-200 mb-1">
-                          Link ảnh đại diện (tùy chọn)
-                        </label>
                         <input
-                          type="text"
-                          value={profileDraft.avatarUrl}
+                          type="password"
+                          value={profileDraft.newPassword}
                           onChange={(e) =>
-                            setProfileDraft((prev) => ({ ...prev, avatarUrl: e.target.value }))
+                            setProfileDraft((prev) => ({
+                              ...prev,
+                              newPassword: e.target.value,
+                            }))
                           }
-                          placeholder="https://... hoặc tải ảnh từ máy ở trên"
+                          placeholder="Mật khẩu mới (tối thiểu 4 ký tự)..."
                           className="w-full px-3 py-2 rounded-2xl bg-white/65 dark:bg-white/10 border border-white/70 dark:border-white/15 text-xs focus:outline-none focus:border-indigo-400"
                         />
                       </div>
-
-                      {/* Name + Role */}
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                        <div>
-                          <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-200 mb-1">
-                            Tên hiển thị
-                          </label>
-                          <input
-                            type="text"
-                            required
-                            value={profileDraft.name}
-                            onChange={(e) =>
-                              setProfileDraft((prev) => ({ ...prev, name: e.target.value }))
-                            }
-                            placeholder="Tên của bạn..."
-                            aria-label="Tên hiển thị"
-                            className="w-full px-3 py-2 rounded-2xl bg-white/65 dark:bg-white/10 border border-white/70 dark:border-white/15 text-xs focus:outline-none focus:border-indigo-400"
-                          />
-                        </div>
-                        <div>
-                          <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-200 mb-1">
-                            Vai trò / Chức danh
-                          </label>
-                          <input
-                            type="text"
-                            value={profileDraft.role}
-                            onChange={(e) =>
-                              setProfileDraft((prev) => ({ ...prev, role: e.target.value }))
-                            }
-                            placeholder="Vd: Designer, Sinh viên..."
-                            aria-label="Vai trò"
-                            className="w-full px-3 py-2 rounded-2xl bg-white/65 dark:bg-white/10 border border-white/70 dark:border-white/15 text-xs focus:outline-none focus:border-indigo-400"
-                          />
-                        </div>
-                      </div>
-
-                      {/* Bio */}
-                      <div>
-                        <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-200 mb-1">
-                          Giới thiệu ngắn / Châm ngôn
-                        </label>
-                        <textarea
-                          rows={2}
-                          maxLength={220}
-                          value={profileDraft.bio}
-                          onChange={(e) =>
-                            setProfileDraft((prev) => ({ ...prev, bio: e.target.value }))
-                          }
-                          placeholder="Mục tiêu hoặc câu nhắc tạo cảm hứng mỗi ngày..."
-                          aria-label="Giới thiệu ngắn"
-                          className="w-full resize-none px-3 py-2 rounded-2xl bg-white/65 dark:bg-white/10 border border-white/70 dark:border-white/15 text-xs focus:outline-none focus:border-indigo-400"
-                        />
-                      </div>
-
-                      {/* Change / Set Password (Remote Synced Users) */}
-                      {isRemoteSyncReady && (
-                        <div className="flex flex-col">
-                          <button
-                            type="button"
-                            onClick={() => setProfilePasswordOpen((o) => !o)}
-                            className="self-start text-[11px] font-semibold text-indigo-700 dark:text-indigo-300 hover:underline flex items-center gap-1 cursor-pointer"
-                          >
-                            <span>
-                              {sessionUser.hasPassword === false
-                                ? '+ Đặt mật khẩu đăng nhập bằng email'
-                                : 'Đổi mật khẩu tài khoản'}
-                            </span>
-                          </button>
-                          <div
-                            className="apple-collapse"
-                            data-open={profilePasswordOpen ? 'true' : 'false'}
-                            aria-hidden={!profilePasswordOpen}
-                          >
-                            <div className="apple-collapse-inner">
-                              <div className="pt-2 grid grid-cols-1 gap-2">
-                                {sessionUser.hasPassword !== false && (
-                                  <input
-                                    type="password"
-                                    value={profileDraft.currentPassword}
-                                    onChange={(e) =>
-                                      setProfileDraft((prev) => ({
-                                        ...prev,
-                                        currentPassword: e.target.value,
-                                      }))
-                                    }
-                                    placeholder="Mật khẩu hiện tại..."
-                                    className="w-full px-3 py-2 rounded-2xl bg-white/65 dark:bg-white/10 border border-white/70 dark:border-white/15 text-xs focus:outline-none focus:border-indigo-400"
-                                  />
-                                )}
-                                <input
-                                  type="password"
-                                  value={profileDraft.newPassword}
-                                  onChange={(e) =>
-                                    setProfileDraft((prev) => ({
-                                      ...prev,
-                                      newPassword: e.target.value,
-                                    }))
-                                  }
-                                  placeholder="Mật khẩu mới (tối thiểu 4 ký tự)..."
-                                  className="w-full px-3 py-2 rounded-2xl bg-white/65 dark:bg-white/10 border border-white/70 dark:border-white/15 text-xs focus:outline-none focus:border-indigo-400"
-                                />
-                              </div>
-                            </div>
-                          </div>
-                        </div>
-                      )}
-
-                      {profileError && (
-                        <p className="text-[11.5px] font-medium text-rose-600 dark:text-rose-400">
-                          {profileError}
-                        </p>
-                      )}
-
-                      <div className="flex items-center justify-end gap-2 pt-1">
-                        <button
-                          type="button"
-                          onClick={() => setProfileOpen(false)}
-                          className="px-4 py-2 rounded-full bg-white/55 hover:bg-white/80 dark:bg-white/10 dark:hover:bg-white/15 border border-white/70 dark:border-white/15 text-xs font-semibold cursor-pointer"
-                        >
-                          Hủy
-                        </button>
-                        <button
-                          type="submit"
-                          disabled={profileSaving}
-                          className="px-5 py-2 rounded-full bg-[#0071E3] hover:bg-[#0077ED] disabled:opacity-60 text-white text-xs font-semibold cursor-pointer shadow-md apple-press"
-                        >
-                          {profileSaving ? 'Đang lưu...' : 'Lưu hồ sơ'}
-                        </button>
-                      </div>
-                    </form>
+                    </div>
                   </div>
                 </div>
               )}
 
-              {/* APPLE iOS 26 LIQUID GLASS FLOATING TAB BAR (< lg) */}
-              {sessionUser && (
-                <div className="fixed bottom-[max(0.75rem,env(safe-area-inset-bottom))] inset-x-3 z-30 lg:hidden flex items-center justify-center max-w-[396px] mx-auto pointer-events-none">
-                  <nav
-                    ref={mobileNavRef}
-                    role="tablist"
-                    aria-label="Điều hướng chính"
-                    onPointerDown={startMobileNavScrub}
-                    className="pointer-events-auto touch-none select-none relative w-full rounded-full liquid-panel border border-white/80 dark:border-white/25 shadow-[inset_0_1.5px_2px_rgba(255,255,255,0.9),0_14px_38px_rgba(15,23,42,0.16)] dark:shadow-[inset_0_1px_1.5px_rgba(255,255,255,0.24),0_16px_42px_rgba(0,0,0,0.6)] p-1.5 grid grid-cols-4"
+              {isRemoteSyncReady && (
+                <div className="rounded-2xl bg-white/45 dark:bg-white/5 border border-white/65 dark:border-white/10 p-3">
+                  <button
+                    type="button"
+                    onClick={() => setProfileMcpOpen((o) => !o)}
+                    className="w-full flex items-center justify-between text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer"
                   >
-                    {/* Sliding iPhone Liquid Glass Lens Pill (pure GPU translate3d track + jelly droplet) */}
-                    <div
-                      ref={mobileNavPillTrackRef}
-                      aria-hidden="true"
-                      data-scrubbing={isNavScrubbing ? 'true' : 'false'}
-                      className="pointer-events-none absolute top-1.5 bottom-1.5 left-1.5 w-[calc((100%-12px)/4)] ios-liquid-pill-track"
-                      style={{
-                        transform: `translate3d(${activeTabIndex * 100}%, 0, 0)`,
-                      }}
-                    >
-                      <div
-                        key={navMorphTick}
-                        ref={mobileNavPillInnerRef}
-                        className={`ios-liquid-pill ${!isNavScrubbing && navMorphTick > 0 ? 'animate-ios-pill-jelly' : ''}`}
-                      />
-                    </div>
-                    {navItems.map((item, idx) => {
-                      const Icon = item.icon;
-                      const isActive = activeTab === item.id;
-                      return (
-                        <button
-                          key={item.id}
-                          type="button"
-                          role="tab"
-                          aria-selected={isActive}
-                          onClick={() => {
-                            if (didMobileNavScrubRef.current) return;
-                            handleSwitchTab(item.id);
-                          }}
-                          className={`relative z-10 flex flex-col items-center justify-center gap-0.5 py-2 px-1 rounded-full cursor-pointer transition-colors duration-150 active:scale-[0.94] ${isActive
-                            ? 'text-[#0071E3] dark:text-white'
-                            : 'text-slate-700/80 dark:text-slate-300/85 hover:text-slate-900 dark:hover:text-white'
-                            }`}
-                        >
-                          <span
-                            ref={(el) => {
-                              mobileNavIconRefs.current[idx] = el;
-                            }}
-                            className="inline-flex items-center justify-center will-change-transform transition-transform duration-300 ease-[cubic-bezier(0.34,1.32,0.64,1)]"
-                            style={{
-                              transform: isActive ? 'scale(1.08)' : 'scale(1)',
-                            }}
-                          >
-                            <Icon className="w-[18px] h-[18px]" strokeWidth={isActive ? 2.25 : 1.75} />
-                          </span>
-                          <span
-                            className={`text-[10.5px] tracking-tight leading-none ${isActive ? 'font-semibold' : 'font-medium'
-                              }`}
-                          >
-                            {item.label}
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </nav>
-                </div>
-              )}
-
-              {/* FULL-SCREEN MEDIA PLAYER OVERLAY (KIỂU APPLE MUSIC / SPOTIFY) */}
-              {mediaFullscreen && (
-                <div
-                  onClick={() => setMediaFullscreen(false)}
-                  className="fixed inset-0 z-50 bg-slate-950/55 backdrop-blur-2xl flex items-center justify-center p-4 sm:p-8 overflow-y-auto animate-apple-backdrop"
-                >
+                    <span>Kết nối công cụ ngoài (MCP)</span>
+                    <ChevronDown
+                      className={`w-3.5 h-3.5 apple-chevron ${profileMcpOpen ? 'rotate-180' : ''}`}
+                    />
+                  </button>
                   <div
-                    onClick={(e) => e.stopPropagation()}
-                    className={`relative w-full max-w-4xl rounded-[32px] ${GLASS_PANEL} overflow-hidden p-5 sm:p-8 flex flex-col gap-6 animate-apple-fullscreen`}
+                    className="apple-collapse"
+                    data-open={profileMcpOpen ? 'true' : 'false'}
+                    aria-hidden={!profileMcpOpen}
                   >
-                    {deviceMedia.active && deviceMedia.artworkDataUrl && (
-                      <div
-                        aria-hidden="true"
-                        className="pointer-events-none absolute -inset-10 bg-cover bg-center opacity-30 dark:opacity-35 blur-3xl scale-125"
-                        style={{ backgroundImage: `url("${deviceMedia.artworkDataUrl}")` }}
-                      />
-                    )}
-
-                    {/* Top Bar */}
-                    <div className="relative z-10 flex items-center justify-between gap-3">
-                      <div className="flex items-center gap-2 min-w-0">
-                        <span
-                          className={`w-2.5 h-2.5 rounded-full shrink-0 ${deviceMedia.active && deviceMedia.status === 'Playing'
-                            ? 'bg-emerald-500 animate-pulse shadow-[0_0_10px_rgba(16,185,129,0.85)]'
-                            : 'bg-slate-400'
-                            }`}
-                        />
-                        <span className="text-xs sm:text-sm font-bold text-slate-800 dark:text-white truncate">
-                          Đang phát trên thiết bị
-                        </span>
-                        {deviceMedia.active && deviceMedia.app && (
-                          <span className="px-2.5 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-400/30 text-emerald-700 dark:text-emerald-300 text-[11px] font-bold">
-                            {deviceMedia.app}
-                          </span>
-                        )}
-                        {isUsingRemoteApi() && mediaBridgeUrl && (
-                          <span
-                            title={`Đang kết nối Local Media Bridge: ${mediaBridgeUrl}`}
-                            className="px-2 py-0.5 rounded-full bg-sky-500/15 border border-sky-400/30 text-sky-700 dark:text-sky-300 text-[10.5px] font-bold"
-                          >
-                            Local Bridge
-                          </span>
-                        )}
-                      </div>
-
-                      <button
-                        type="button"
-                        onClick={() => setMediaFullscreen(false)}
-                        title="Thu nhỏ toàn màn hình (Esc)"
-                        aria-label="Thoát toàn màn hình"
-                        className="px-3 py-1.5 rounded-full bg-white/70 hover:bg-white dark:bg-white/10 dark:hover:bg-white/20 border border-white/75 dark:border-white/20 text-xs font-semibold text-slate-700 dark:text-slate-100 flex items-center gap-1.5 cursor-pointer apple-press"
-                      >
-                        <Minimize2 className="w-3.5 h-3.5" />
-                        <span className="hidden sm:inline">Thu gọn</span>
-                      </button>
-                    </div>
-
-                    {deviceMedia.active ? (
-                      <div className="relative z-10 grid grid-cols-1 md:grid-cols-2 gap-6 sm:gap-8 items-center">
-                        {/* Cột trái: Ảnh bìa lớn + Điều khiển + Timeline + Âm lượng */}
-                        <div className="flex flex-col items-center md:items-start gap-4 min-w-0">
-                          <div className="w-48 h-48 sm:w-64 sm:h-64 rounded-3xl overflow-hidden shadow-[0_20px_50px_rgba(15,23,42,0.3)] border border-white/60 dark:border-white/20 shrink-0">
-                            {deviceMedia.artworkDataUrl ? (
-                              <img
-                                src={deviceMedia.artworkDataUrl}
-                                alt={deviceMedia.title || 'Album art'}
-                                className="w-full h-full object-cover"
-                              />
-                            ) : (
-                              <div className="w-full h-full bg-gradient-to-br from-emerald-500 via-teal-500 to-indigo-600 text-white flex items-center justify-center">
-                                <Music className="w-16 h-16" />
-                              </div>
-                            )}
-                          </div>
-
-                          <div className="w-full text-center md:text-left min-w-0">
-                            <h3 className="text-lg sm:text-2xl font-bold text-slate-900 dark:text-white break-words [overflow-wrap:anywhere] leading-snug">
-                              {deviceMedia.title || 'Đang phát trên thiết bị'}
-                            </h3>
-                            <p className="text-xs sm:text-sm font-medium text-slate-600 dark:text-slate-300 mt-1 truncate">
-                              {deviceMedia.artist || deviceMedia.album || 'Thiết bị hệ thống'}
+                    <div className="apple-collapse-inner">
+                      {(() => {
+                        const mcpUrl = `${API_BASE_URL ||
+                          (typeof window !== 'undefined'
+                            ? window.location.origin
+                            : 'http://localhost:5000')
+                          }/mcp`;
+                        const mcpSnippet = JSON.stringify(
+                          {
+                            mcpServers: {
+                              focusflow: {
+                                url: mcpUrl,
+                                headers: {
+                                  Authorization: `Bearer ${mcpTokenValue || '<MCP_TOKEN>'}`,
+                                },
+                              },
+                            },
+                          },
+                          null,
+                          2
+                        );
+                        return (
+                          <div className="pt-2.5 flex flex-col gap-2 text-[11px]">
+                            <p className="text-slate-600 dark:text-slate-300 leading-relaxed">
+                              Dùng đường dẫn và mã truy cập bên dưới để kết nối công cụ bên ngoài (Antigravity, Cursor, Claude...) đọc và cập nhật công việc, mục tiêu, lịch trình hoặc ghi chú qua MCP.
                             </p>
-                          </div>
-
-                          {mediaDisplayEndSec > 0 && (
-                            <div className="w-full flex flex-col gap-1">
-                              <div className="relative h-5 flex items-center group/seekfs">
-                                <div className="w-full h-1.5 rounded-full bg-slate-900/15 dark:bg-white/20 overflow-hidden">
-                                  <div
-                                    className="h-full rounded-full bg-slate-800 dark:bg-white transition-[width] duration-150"
-                                    style={{ width: `${mediaDisplayPercent.toFixed(1)}%` }}
-                                  />
-                                </div>
-                                <div
-                                  aria-hidden="true"
-                                  className="pointer-events-none absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-3.5 h-3.5 rounded-full bg-slate-900 dark:bg-white shadow-md"
-                                  style={{ left: `${mediaDisplayPercent.toFixed(1)}%` }}
-                                />
-                                <input
-                                  type="range"
-                                  min={0}
-                                  max={mediaDisplayEndSec}
-                                  step={1}
-                                  value={mediaDisplayPosSec}
-                                  aria-label="Tua thời gian bài hát toàn màn hình"
-                                  onPointerDown={() => {
-                                    mediaSeekingRef.current = true;
-                                  }}
-                                  onChange={(e) => {
-                                    const nextSec = Number(e.target.value);
-                                    if (mediaSeekingRef.current) {
-                                      setMediaSeekPos(nextSec);
-                                    } else {
-                                      handleMediaSeekCommit(nextSec);
-                                    }
-                                  }}
-                                  onPointerUp={(e) => handleMediaSeekCommit(e.currentTarget.value)}
-                                  onTouchEnd={(e) => handleMediaSeekCommit(e.currentTarget.value)}
-                                  className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
-                                />
-                              </div>
-                              <div className="flex items-center justify-between text-[11px] font-mono-timer font-semibold text-slate-600 dark:text-slate-300">
-                                <span>{formatDurationMMSS(mediaDisplayPosSec)}</span>
-                                <span>{formatDurationMMSS(mediaDisplayEndSec)}</span>
-                              </div>
+                            <div className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-white/70 dark:bg-black/25 border border-white/70 dark:border-white/15">
+                              <code className="font-mono-timer text-[10.5px] text-slate-800 dark:text-slate-200 flex-1 truncate">
+                                {mcpUrl}
+                              </code>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  navigator.clipboard?.writeText(mcpUrl).catch(() => { });
+                                  showToast('Đã sao chép đường dẫn MCP');
+                                }}
+                                className="px-2 py-0.5 rounded-lg bg-white/80 dark:bg-white/10 border border-white/70 dark:border-white/15 text-[10px] font-semibold cursor-pointer shrink-0"
+                              >
+                                Copy URL
+                              </button>
                             </div>
-                          )}
-
-                          <div className="w-full flex flex-wrap items-center justify-between gap-3">
                             <div className="flex items-center gap-2">
                               <button
                                 type="button"
-                                disabled={mediaControlBusy}
-                                onClick={() => handleDeviceMediaControl('prev')}
-                                title="Bài trước"
-                                className="w-10 h-10 rounded-full bg-white/70 hover:bg-white dark:bg-white/10 dark:hover:bg-white/20 border border-white/75 dark:border-white/20 text-slate-800 dark:text-white flex items-center justify-center cursor-pointer apple-press"
+                                disabled={mcpTokenLoading}
+                                onClick={handleGenerateMcpToken}
+                                className="px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 ff-accent-bg disabled:opacity-60 text-white text-[11px] font-semibold cursor-pointer apple-press"
                               >
-                                <SkipBack className="w-4 h-4" />
+                                {mcpTokenLoading
+                                  ? 'Đang tạo...'
+                                  : mcpTokenValue
+                                    ? 'Đổi mã truy cập'
+                                    : 'Tạo mã truy cập'}
                               </button>
-                              <button
-                                type="button"
-                                disabled={mediaControlBusy}
-                                onClick={() => handleDeviceMediaControl('toggle')}
-                                title={deviceMedia.status === 'Playing' ? 'Tạm dừng' : 'Phát'}
-                                className="w-12 h-12 rounded-full bg-[#0071E3] hover:bg-[#0077ED] text-white flex items-center justify-center shadow-lg cursor-pointer apple-press"
-                              >
-                                {deviceMedia.status === 'Playing' ? (
-                                  <Pause className="w-5 h-5" />
-                                ) : (
-                                  <Play className="w-5 h-5" />
-                                )}
-                              </button>
-                              <button
-                                type="button"
-                                disabled={mediaControlBusy}
-                                onClick={() => handleDeviceMediaControl('next')}
-                                title="Bài tiếp theo"
-                                className="w-10 h-10 rounded-full bg-white/70 hover:bg-white dark:bg-white/10 dark:hover:bg-white/20 border border-white/75 dark:border-white/20 text-slate-800 dark:text-white flex items-center justify-center cursor-pointer apple-press"
-                              >
-                                <SkipForward className="w-4 h-4" />
-                              </button>
-                            </div>
-
-                            <div className="flex items-center gap-2 flex-1 min-w-[140px] max-w-[200px] px-3 py-1.5 rounded-full bg-white/60 dark:bg-white/10 border border-white/70 dark:border-white/15">
-                              <button
-                                type="button"
-                                onClick={handleToggleMute}
-                                title={deviceMedia.muted ? 'Bật âm thanh' : 'Tắt tiếng'}
-                                className="text-slate-700 dark:text-slate-200 cursor-pointer shrink-0"
-                              >
-                                {deviceMedia.muted || (deviceMedia.volume ?? 50) === 0 ? (
-                                  <VolumeX className="w-4 h-4 text-rose-500" />
-                                ) : (
-                                  <Volume2 className="w-4 h-4" />
-                                )}
-                              </button>
-                              <input
-                                type="range"
-                                min={0}
-                                max={100}
-                                value={deviceMedia.muted ? 0 : deviceMedia.volume ?? 50}
-                                onPointerDown={() => {
-                                  mediaVolumeDraggingRef.current = true;
-                                }}
-                                onChange={(e) => handleVolumeChange(e.target.value)}
-                                aria-label="Âm lượng toàn màn hình"
-                                className="w-0 flex-1 min-w-0 accent-slate-800 dark:accent-white h-1 cursor-pointer"
-                              />
-                              <span className="text-[11px] font-mono-timer font-bold text-slate-700 dark:text-slate-200 w-7 text-right shrink-0">
-                                {deviceMedia.muted ? 0 : deviceMedia.volume ?? 50}%
-                              </span>
-                            </div>
-                          </div>
-                        </div>
-
-                        {/* Cột phải: Lời bài hát đồng bộ cỡ lớn */}
-                        <div className="rounded-3xl bg-white/55 dark:bg-slate-900/55 border border-white/70 dark:border-white/15 p-4 sm:p-5 h-[280px] sm:h-[360px] flex flex-col gap-3 min-w-0">
-                          <div className="flex items-center justify-between gap-2 pb-2 border-b border-white/50 dark:border-white/10 shrink-0">
-                            <span className="text-xs font-bold text-indigo-700 dark:text-indigo-300 flex items-center gap-1.5 min-w-0 truncate">
-                              <AlignLeft className="w-3.5 h-3.5 shrink-0" />
-                              <span className="truncate">
-                                Lời bài hát {lyricsState.source ? `· ${lyricsState.source}` : ''}
-                              </span>
-                            </span>
-                            {lyricsAutoFocusPaused &&
-                              lyricsState.syncedLines.length > 0 &&
-                              activeLyricIdx >= 0 && (
+                              {mcpTokenValue && (
                                 <button
                                   type="button"
-                                  onClick={resumeLyricsAutoFocus}
-                                  className="px-2.5 py-1 rounded-full bg-indigo-500/15 hover:bg-indigo-500/25 border border-indigo-400/30 text-indigo-700 dark:text-indigo-200 text-[10.5px] font-semibold cursor-pointer apple-press shrink-0"
+                                  onClick={() => {
+                                    navigator.clipboard?.writeText(mcpSnippet).catch(() => { });
+                                    showToast('Đã sao chép cấu hình JSON');
+                                  }}
+                                  className="px-3 py-1.5 rounded-xl bg-white/75 hover:bg-white dark:bg-white/10 dark:hover:bg-white/20 border border-white/70 dark:border-white/15 text-[11px] font-semibold cursor-pointer"
                                 >
-                                  Focus dòng hát
+                                  Copy cấu hình JSON
                                 </button>
                               )}
+                            </div>
+                            {mcpTokenValue && (
+                              <div className="flex flex-col gap-1">
+                                <div className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-slate-900/5 dark:bg-black/30 border border-black/5 dark:border-white/10">
+                                  <code className="font-mono-timer text-[10px] text-emerald-700 dark:text-emerald-300 flex-1 truncate">
+                                    {mcpTokenValue}
+                                  </code>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      navigator.clipboard?.writeText(mcpTokenValue).catch(() => { });
+                                      showToast('Đã sao chép mã truy cập');
+                                    }}
+                                    className="px-2 py-0.5 rounded-lg bg-white/80 dark:bg-white/10 border border-white/70 dark:border-white/15 text-[10px] font-semibold cursor-pointer shrink-0"
+                                  >
+                                    Copy
+                                  </button>
+                                </div>
+                                <span className="text-[10px] text-amber-700 dark:text-amber-300">
+                                  Lưu mã này ngay vì mã cũ sẽ hết hiệu lực khi bạn tạo mã mới.
+                                </span>
+                              </div>
+                            )}
                           </div>
-                          {renderLyricsStage({
-                            compact: false,
-                            containerRef: fullLyricsContainerRef,
-                            activeLineRef: fullActiveLyricRef,
-                          })}
-                        </div>
-                      </div>
-                    ) : deviceMedia.supported === false ? (
-                      <div className="relative z-10 py-10 flex flex-col items-center justify-center text-center gap-4">
-                        <div className="w-16 h-16 rounded-3xl bg-white/60 dark:bg-white/10 border border-white/70 dark:border-white/15 flex items-center justify-center text-indigo-600 dark:text-indigo-300">
-                          <Music className="w-8 h-8" />
-                        </div>
-                        {renderMediaBridgeBox({ compact: false })}
-                      </div>
+                        );
+                      })()}
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {profileError && (
+                <p className="text-[11.5px] font-medium text-rose-600 dark:text-rose-400">
+                  {profileError}
+                </p>
+              )}
+
+              <div className="flex items-center justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setProfileOpen(false)}
+                  className="px-4 py-2 rounded-full bg-white/55 hover:bg-white/80 dark:bg-white/10 dark:hover:bg-white/15 border border-white/70 dark:border-white/15 text-xs font-semibold cursor-pointer"
+                >
+                  Hủy
+                </button>
+                <button
+                  type="submit"
+                  disabled={profileSaving}
+                  className="px-5 py-2 rounded-full bg-[#0071E3] hover:bg-[#0077ED] disabled:opacity-60 text-white text-xs font-semibold cursor-pointer shadow-md apple-press"
+                >
+                  {profileSaving ? 'Đang lưu...' : 'Lưu hồ sơ'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* APPLE iOS 26 LIQUID GLASS FLOATING TAB BAR (< lg) */}
+      {sessionUser && (
+        <div className="fixed bottom-[max(0.75rem,env(safe-area-inset-bottom))] inset-x-3 z-30 lg:hidden flex items-center justify-center max-w-[396px] mx-auto pointer-events-none">
+          <nav
+            ref={mobileNavRef}
+            role="tablist"
+            aria-label="Điều hướng chính"
+            onPointerDown={startMobileNavScrub}
+            className="pointer-events-auto touch-none select-none relative w-full rounded-full liquid-panel border border-white/80 dark:border-white/25 shadow-[inset_0_1.5px_2px_rgba(255,255,255,0.9),0_14px_38px_rgba(15,23,42,0.16)] dark:shadow-[inset_0_1px_1.5px_rgba(255,255,255,0.24),0_16px_42px_rgba(0,0,0,0.6)] p-1.5 grid grid-cols-4"
+          >
+            {/* Sliding iPhone Liquid Glass Lens Pill (pure GPU translate3d track + jelly droplet) */}
+            <div
+              ref={mobileNavPillTrackRef}
+              aria-hidden="true"
+              data-scrubbing={isNavScrubbing ? 'true' : 'false'}
+              className="pointer-events-none absolute top-1.5 bottom-1.5 left-1.5 w-[calc((100%-12px)/4)] ios-liquid-pill-track"
+              style={{
+                transform: `translate3d(${activeTabIndex * 100}%, 0, 0)`,
+              }}
+            >
+              <div
+                key={navMorphTick}
+                ref={mobileNavPillInnerRef}
+                className={`ios-liquid-pill ${!isNavScrubbing && navMorphTick > 0 ? 'animate-ios-pill-jelly' : ''}`}
+              />
+            </div>
+            {navItems.map((item, idx) => {
+              const Icon = item.icon;
+              const isActive = activeTab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={isActive}
+                  onClick={() => {
+                    if (didMobileNavScrubRef.current) return;
+                    handleSwitchTab(item.id);
+                  }}
+                  className={`relative z-10 flex flex-col items-center justify-center gap-0.5 py-2 px-1 rounded-full cursor-pointer transition-colors duration-150 active:scale-[0.94] ${isActive
+                    ? 'text-[#0071E3] dark:text-white'
+                    : 'text-slate-700/80 dark:text-slate-300/85 hover:text-slate-900 dark:hover:text-white'
+                    }`}
+                >
+                  <span
+                    ref={(el) => {
+                      mobileNavIconRefs.current[idx] = el;
+                    }}
+                    className="inline-flex items-center justify-center will-change-transform transition-transform duration-300 ease-[cubic-bezier(0.34,1.32,0.64,1)]"
+                    style={{
+                      transform: isActive ? 'scale(1.08)' : 'scale(1)',
+                    }}
+                  >
+                    <Icon className="w-[18px] h-[18px]" strokeWidth={isActive ? 2.25 : 1.75} />
+                  </span>
+                  <span
+                    className={`text-[10.5px] tracking-tight leading-none ${isActive ? 'font-semibold' : 'font-medium'
+                      }`}
+                  >
+                    {item.label}
+                  </span>
+                </button>
+              );
+            })}
+          </nav>
+        </div>
+      )}
+
+      {/* FULL-SCREEN MEDIA PLAYER OVERLAY (KIỂU APPLE MUSIC / SPOTIFY) */}
+      {mediaFullscreen && (
+        <div
+          {...makeBackdropCloseHandlers(() => setMediaFullscreen(false))}
+          className="fixed inset-0 z-50 bg-slate-950/55 backdrop-blur-2xl flex items-center justify-center p-4 sm:p-8 overflow-y-auto animate-apple-backdrop"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className={`relative w-full max-w-4xl rounded-[32px] ${GLASS_PANEL} overflow-hidden p-5 sm:p-8 flex flex-col gap-6 animate-apple-fullscreen`}
+          >
+            {deviceMedia.active && deviceMedia.artworkDataUrl && (
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute -inset-10 bg-cover bg-center opacity-30 dark:opacity-35 blur-3xl scale-125"
+                style={{ backgroundImage: `url("${deviceMedia.artworkDataUrl}")` }}
+              />
+            )}
+
+            {/* Top Bar */}
+            <div className="relative z-10 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2 min-w-0">
+                <span
+                  className={`w-2.5 h-2.5 rounded-full shrink-0 ${deviceMedia.active && deviceMedia.status === 'Playing'
+                    ? 'bg-emerald-500 animate-pulse shadow-[0_0_10px_rgba(16,185,129,0.85)]'
+                    : 'bg-slate-400'
+                    }`}
+                />
+                <span className="text-xs sm:text-sm font-bold text-slate-800 dark:text-white truncate">
+                  Đang phát trên thiết bị
+                </span>
+                {deviceMedia.active && deviceMedia.app && (
+                  <span className="px-2.5 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-400/30 text-emerald-700 dark:text-emerald-300 text-[11px] font-bold">
+                    {deviceMedia.app}
+                  </span>
+                )}
+                {isUsingRemoteApi() && mediaBridgeUrl && (
+                  <span
+                    title={`Đang kết nối nhạc từ máy Windows: ${mediaBridgeUrl}`}
+                    className="px-2 py-0.5 rounded-full bg-sky-500/15 border border-sky-400/30 text-sky-700 dark:text-sky-300 text-[10.5px] font-bold"
+                  >
+                    Máy Windows
+                  </span>
+                )}
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setMediaFullscreen(false)}
+                title="Thu nhỏ toàn màn hình (Esc)"
+                aria-label="Thoát toàn màn hình"
+                className="px-3 py-1.5 rounded-full bg-white/70 hover:bg-white dark:bg-white/10 dark:hover:bg-white/20 border border-white/75 dark:border-white/20 text-xs font-semibold text-slate-700 dark:text-slate-100 flex items-center gap-1.5 cursor-pointer apple-press"
+              >
+                <Minimize2 className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">Thu gọn</span>
+              </button>
+            </div>
+
+            {deviceMedia.active ? (
+              <div className="relative z-10 grid grid-cols-1 md:grid-cols-2 gap-6 sm:gap-8 items-center">
+                {/* Cột trái: Ảnh bìa lớn + Điều khiển + Timeline + Âm lượng */}
+                <div className="flex flex-col items-center md:items-start gap-4 min-w-0">
+                  <div className="w-48 h-48 sm:w-64 sm:h-64 rounded-3xl overflow-hidden shadow-[0_20px_50px_rgba(15,23,42,0.3)] border border-white/60 dark:border-white/20 shrink-0">
+                    {deviceMedia.artworkDataUrl ? (
+                      <img
+                        src={deviceMedia.artworkDataUrl}
+                        alt={deviceMedia.title || 'Album art'}
+                        className="w-full h-full object-cover"
+                      />
                     ) : (
-                      <div className="relative z-10 py-12 flex flex-col items-center justify-center text-center gap-3">
-                        <div className="w-16 h-16 rounded-3xl bg-white/60 dark:bg-white/10 border border-white/70 dark:border-white/15 flex items-center justify-center text-indigo-600 dark:text-indigo-300">
-                          <Music className="w-8 h-8" />
-                        </div>
-                        <p className="text-base font-bold text-slate-900 dark:text-white">
-                          Chưa có media nào đang phát trên thiết bị
-                        </p>
-                        <p className="text-xs text-slate-600 dark:text-slate-300 max-w-sm">
-                          Hãy mở Spotify hoặc trình duyệt phát nhạc trên máy tính để điều khiển và xem lời bài hát toàn màn hình.
-                        </p>
+                      <div className="w-full h-full bg-gradient-to-br from-emerald-500 via-teal-500 to-indigo-600 text-white flex items-center justify-center">
+                        <Music className="w-16 h-16" />
                       </div>
                     )}
                   </div>
-                </div>
-              )}
 
-              {/* FLOATING TASK DRAG OVERLAY */}
-              {dragTaskState && (() => {
-                const draggedTask = tasks.find((t) => t.id === dragTaskState.taskId);
-                if (!draggedTask) return null;
-                const proj = projectMap[draggedTask.projectId] || PROJECTS[1];
-                const milestone = formatTaskDateMilestone(draggedTask.date || systemTodayKey, systemTodayKey);
-                return (
-                  <div
-                    ref={dragOverlayRef}
-                    style={{
-                      left: '0px',
-                      top: '0px',
-                      width: `${dragTaskState.width}px`,
-                      transform: `translate3d(${dragOverlayPosRef.current.x.toFixed(1)}px, ${dragOverlayPosRef.current.y.toFixed(1)}px, 0) ${dragTaskState.isCards ? 'scale(1.03) rotate(0.8deg)' : 'scale(1.015)'
-                        }`,
-                    }}
-                    className={`fixed z-50 pointer-events-none will-change-transform rounded-2xl p-3.5 sm:p-4 backdrop-blur-xl bg-white/92 dark:bg-slate-900/92 border border-indigo-400/75 dark:border-indigo-400/60 ring-2 ring-indigo-500/35 shadow-[0_24px_48px_rgba(79,70,229,0.28)] ${dragTaskState.isCards
-                        ? 'flex flex-col gap-2.5'
-                        : 'flex items-center justify-between gap-3'
-                      }`}
-                  >
-                    <div className="flex items-center gap-2 min-w-0 flex-1">
-                      <GripVertical className="w-3.5 h-3.5 text-indigo-500 shrink-0" />
-                      <div className="min-w-0 flex-1">
-                        <p className="text-[13px] font-semibold text-slate-900 dark:text-white truncate">
-                          {draggedTask.title}
-                        </p>
-                        <div className="flex flex-wrap items-center gap-1.5 mt-1">
-                          <span className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${PRIORITY_STYLES[draggedTask.priority]}`}>
-                            {draggedTask.priority}
-                          </span>
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium bg-slate-100/80 dark:bg-white/10 text-slate-700 dark:text-slate-200">
-                            <span className={`w-1.5 h-1.5 rounded-full ${proj.dotClass}`} />
-                            {proj.name}
-                          </span>
-                          <span className="text-[10px] font-medium text-indigo-600 dark:text-indigo-300">
-                            {milestone.short}
-                          </span>
+                  <div className="w-full text-center md:text-left min-w-0">
+                    <h3 className="text-lg sm:text-2xl font-bold text-slate-900 dark:text-white break-words [overflow-wrap:anywhere] leading-snug">
+                      {deviceMedia.title || 'Đang phát trên thiết bị'}
+                    </h3>
+                    <p className="text-xs sm:text-sm font-medium text-slate-600 dark:text-slate-300 mt-1 truncate">
+                      {deviceMedia.artist || deviceMedia.album || 'Thiết bị hệ thống'}
+                    </p>
+                  </div>
+
+                  {mediaDisplayEndSec > 0 && (
+                    <div className="w-full flex flex-col gap-1">
+                      <div className="relative h-5 flex items-center group/seekfs">
+                        <div className="w-full h-1.5 rounded-full bg-slate-900/15 dark:bg-white/20 overflow-hidden">
+                          <div
+                            className="h-full rounded-full bg-slate-800 dark:bg-white transition-[width] duration-150"
+                            style={{ width: `${mediaDisplayPercent.toFixed(1)}%` }}
+                          />
                         </div>
+                        <div
+                          aria-hidden="true"
+                          className="pointer-events-none absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-3.5 h-3.5 rounded-full bg-slate-900 dark:bg-white shadow-md"
+                          style={{ left: `${mediaDisplayPercent.toFixed(1)}%` }}
+                        />
+                        <input
+                          type="range"
+                          min={0}
+                          max={mediaDisplayEndSec}
+                          step={1}
+                          value={mediaDisplayPosSec}
+                          aria-label="Tua thời gian bài hát toàn màn hình"
+                          onPointerDown={() => {
+                            mediaSeekingRef.current = true;
+                          }}
+                          onChange={(e) => {
+                            const nextSec = Number(e.target.value);
+                            if (mediaSeekingRef.current) {
+                              setMediaSeekPos(nextSec);
+                            } else {
+                              handleMediaSeekCommit(nextSec);
+                            }
+                          }}
+                          onPointerUp={(e) => handleMediaSeekCommit(e.currentTarget.value)}
+                          onTouchEnd={(e) => handleMediaSeekCommit(e.currentTarget.value)}
+                          className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
+                        />
+                      </div>
+                      <div className="flex items-center justify-between text-[11px] font-mono-timer font-semibold text-slate-600 dark:text-slate-300">
+                        <span>{formatDurationMMSS(mediaDisplayPosSec)}</span>
+                        <span>{formatDurationMMSS(mediaDisplayEndSec)}</span>
                       </div>
                     </div>
-                  </div>
-                );
-              })()}
+                  )}
 
-              {/* TOAST */}
-              {toastMessage && (
-                <div className="fixed bottom-24 lg:bottom-5 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-full backdrop-blur-2xl bg-slate-900/80 dark:bg-white/85 text-white dark:text-slate-900 border border-white/25 text-xs font-semibold shadow-xl flex items-center gap-2 whitespace-nowrap animate-apple-toast">
-                  <Sparkles className="w-3.5 h-3.5 text-teal-300 dark:text-indigo-600" />
-                  {toastMessage}
+                  <div className="w-full flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={mediaControlBusy}
+                        onClick={() => handleDeviceMediaControl('prev')}
+                        title="Bài trước"
+                        className="w-10 h-10 rounded-full bg-white/70 hover:bg-white dark:bg-white/10 dark:hover:bg-white/20 border border-white/75 dark:border-white/20 text-slate-800 dark:text-white flex items-center justify-center cursor-pointer apple-press"
+                      >
+                        <SkipBack className="w-4 h-4" />
+                      </button>
+                      <button
+                        type="button"
+                        disabled={mediaControlBusy}
+                        onClick={() => handleDeviceMediaControl('toggle')}
+                        title={deviceMedia.status === 'Playing' ? 'Tạm dừng' : 'Phát'}
+                        className="w-12 h-12 rounded-full bg-[#0071E3] hover:bg-[#0077ED] text-white flex items-center justify-center shadow-lg cursor-pointer apple-press"
+                      >
+                        {deviceMedia.status === 'Playing' ? (
+                          <Pause className="w-5 h-5" />
+                        ) : (
+                          <Play className="w-5 h-5" />
+                        )}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={mediaControlBusy}
+                        onClick={() => handleDeviceMediaControl('next')}
+                        title="Bài tiếp theo"
+                        className="w-10 h-10 rounded-full bg-white/70 hover:bg-white dark:bg-white/10 dark:hover:bg-white/20 border border-white/75 dark:border-white/20 text-slate-800 dark:text-white flex items-center justify-center cursor-pointer apple-press"
+                      >
+                        <SkipForward className="w-4 h-4" />
+                      </button>
+                    </div>
+
+                    <div className="flex items-center gap-2 flex-1 min-w-[140px] max-w-[200px] px-3 py-1.5 rounded-full bg-white/60 dark:bg-white/10 border border-white/70 dark:border-white/15">
+                      <button
+                        type="button"
+                        onClick={handleToggleMute}
+                        title={deviceMedia.muted ? 'Bật âm thanh' : 'Tắt tiếng'}
+                        className="text-slate-700 dark:text-slate-200 cursor-pointer shrink-0"
+                      >
+                        {deviceMedia.muted || (deviceMedia.volume ?? 50) === 0 ? (
+                          <VolumeX className="w-4 h-4 text-rose-500" />
+                        ) : (
+                          <Volume2 className="w-4 h-4" />
+                        )}
+                      </button>
+                      <input
+                        type="range"
+                        min={0}
+                        max={100}
+                        value={deviceMedia.muted ? 0 : deviceMedia.volume ?? 50}
+                        onPointerDown={() => {
+                          mediaVolumeDraggingRef.current = true;
+                        }}
+                        onChange={(e) => handleVolumeChange(e.target.value)}
+                        aria-label="Âm lượng toàn màn hình"
+                        className="w-0 flex-1 min-w-0 accent-slate-800 dark:accent-white h-1 cursor-pointer"
+                      />
+                      <span className="text-[11px] font-mono-timer font-bold text-slate-700 dark:text-slate-200 w-7 text-right shrink-0">
+                        {deviceMedia.muted ? 0 : deviceMedia.volume ?? 50}%
+                      </span>
+                    </div>
+                  </div>
                 </div>
-              )}
+
+                {/* Cột phải: Lời bài hát đồng bộ cỡ lớn */}
+                <div className="rounded-3xl bg-white/55 dark:bg-slate-900/55 border border-white/70 dark:border-white/15 p-4 sm:p-5 h-[280px] sm:h-[360px] flex flex-col gap-3 min-w-0">
+                  <div className="flex items-center justify-between gap-2 pb-2 border-b border-white/50 dark:border-white/10 shrink-0">
+                    <span className="text-xs font-bold text-indigo-700 dark:text-indigo-300 flex items-center gap-1.5 min-w-0 truncate">
+                      <AlignLeft className="w-3.5 h-3.5 shrink-0" />
+                      <span className="truncate">
+                        Lời bài hát {lyricsState.source ? `· ${lyricsState.source}` : ''}
+                      </span>
+                    </span>
+                    {lyricsAutoFocusPaused &&
+                      lyricsState.syncedLines.length > 0 &&
+                      activeLyricIdx >= 0 && (
+                        <button
+                          type="button"
+                          onClick={resumeLyricsAutoFocus}
+                          className="px-2.5 py-1 rounded-full bg-indigo-500/15 hover:bg-indigo-500/25 border border-indigo-400/30 text-indigo-700 dark:text-indigo-200 text-[10.5px] font-semibold cursor-pointer apple-press shrink-0"
+                        >
+                          Focus dòng hát
+                        </button>
+                      )}
+                  </div>
+                  {renderLyricsStage({
+                    compact: false,
+                    containerRef: fullLyricsContainerRef,
+                    activeLineRef: fullActiveLyricRef,
+                  })}
+                </div>
+              </div>
+            ) : deviceMedia.supported === false ? (
+              <div className="relative z-10 py-10 flex flex-col items-center justify-center text-center gap-4">
+                <div className="w-16 h-16 rounded-3xl bg-white/60 dark:bg-white/10 border border-white/70 dark:border-white/15 flex items-center justify-center text-indigo-600 dark:text-indigo-300">
+                  <Music className="w-8 h-8" />
+                </div>
+                {renderMediaBridgeBox({ compact: false })}
+              </div>
+            ) : (
+              <div className="relative z-10 py-12 flex flex-col items-center justify-center text-center gap-3">
+                <div className="w-16 h-16 rounded-3xl bg-white/60 dark:bg-white/10 border border-white/70 dark:border-white/15 flex items-center justify-center text-indigo-600 dark:text-indigo-300">
+                  <Music className="w-8 h-8" />
+                </div>
+                <p className="text-base font-bold text-slate-900 dark:text-white">
+                  Chưa có media nào đang phát trên thiết bị
+                </p>
+                <p className="text-xs text-slate-600 dark:text-slate-300 max-w-sm">
+                  Hãy mở Spotify hoặc trình duyệt phát nhạc trên máy tính để điều khiển và xem lời bài hát toàn màn hình.
+                </p>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* FLOATING TASK DRAG OVERLAY */}
+      {dragTaskState && (() => {
+        const draggedTask = tasks.find((t) => t.id === dragTaskState.taskId);
+        if (!draggedTask) return null;
+        const proj = projectMap[draggedTask.projectId] || PROJECTS[1];
+        const milestone = formatTaskDateMilestone(draggedTask.date || systemTodayKey, systemTodayKey);
+        return (
+          <div
+            ref={dragOverlayRef}
+            style={{
+              left: '0px',
+              top: '0px',
+              width: `${dragTaskState.width}px`,
+              transform: `translate3d(${dragOverlayPosRef.current.x.toFixed(1)}px, ${dragOverlayPosRef.current.y.toFixed(1)}px, 0) ${dragTaskState.isCards ? 'scale(1.03) rotate(0.8deg)' : 'scale(1.015)'
+                }`,
+            }}
+            className={`fixed z-50 pointer-events-none will-change-transform rounded-2xl p-3.5 sm:p-4 backdrop-blur-xl bg-white/92 dark:bg-slate-900/92 border border-indigo-400/75 dark:border-indigo-400/60 ring-2 ring-indigo-500/35 shadow-[0_24px_48px_rgba(79,70,229,0.28)] ${dragTaskState.isCards
+              ? 'flex flex-col gap-2.5'
+              : 'flex items-center justify-between gap-3'
+              }`}
+          >
+            <div className="flex items-center gap-2 min-w-0 flex-1">
+              <GripVertical className="w-3.5 h-3.5 text-indigo-500 shrink-0" />
+              <div className="min-w-0 flex-1">
+                <p className="text-[13px] font-semibold text-slate-900 dark:text-white truncate">
+                  {draggedTask.title}
+                </p>
+                <div className="flex flex-wrap items-center gap-1.5 mt-1">
+                  <span className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${PRIORITY_STYLES[draggedTask.priority]}`}>
+                    {draggedTask.priority}
+                  </span>
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium bg-slate-100/80 dark:bg-white/10 text-slate-700 dark:text-slate-200">
+                    <span className={`w-1.5 h-1.5 rounded-full ${proj.dotClass}`} />
+                    {proj.name}
+                  </span>
+                  <span className="text-[10px] font-medium text-indigo-600 dark:text-indigo-300">
+                    {milestone.short}
+                  </span>
+                </div>
+              </div>
             </div>
-            );
-          }
+          </div>
+        );
+      })()}
+
+      {/* TOAST */}
+      {toastMessage && (
+        <div className="fixed bottom-24 lg:bottom-5 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-full backdrop-blur-2xl bg-slate-900/80 dark:bg-white/85 text-white dark:text-slate-900 border border-white/25 text-xs font-semibold shadow-xl flex items-center gap-2 whitespace-nowrap animate-apple-toast">
+          <Sparkles className="w-3.5 h-3.5 text-teal-300 dark:text-indigo-600" />
+          {toastMessage}
+        </div>
+      )}
+    </div>
+  );
+}

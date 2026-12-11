@@ -1,8 +1,7 @@
 import { Router } from 'express';
 import bcrypt from 'bcryptjs';
 import { User } from '../models/User.js';
-import { requireAuth, requireDb, signAuthToken } from '../middleware/auth.js';
-import { seedUserData } from '../utils/seedUserData.js';
+import { requireAuth, requireDb, signAuthToken, signMcpToken } from '../middleware/auth.js';
 import { broadcastToUser } from '../utils/realtime.js';
 
 const router = Router();
@@ -61,7 +60,6 @@ router.post('/register', requireDb, async (req, res) => {
       avatarBg: 'from-emerald-500 to-teal-600',
     });
 
-    await seedUserData(user._id);
     const token = signAuthToken(user._id);
 
     return res.status(201).json({ token, user: serializeUser(user) });
@@ -79,19 +77,7 @@ router.post('/login', requireDb, async (req, res) => {
       return res.status(400).json({ error: 'Vui lòng nhập đầy đủ email và mật khẩu.' });
     }
 
-    let user = await User.findOne({ email });
-
-    // Tự động khởi tạo tài khoản mẫu nhoi@focusflow.app / 123456 nếu lần đầu chạy DB trống
-    if (!user && email === 'nhoi@focusflow.app' && password === '123456') {
-      const passwordHash = await bcrypt.hash('123456', 10);
-      user = await User.create({
-        name: 'Nhoi',
-        email: 'nhoi@focusflow.app',
-        passwordHash,
-        avatarBg: 'from-[#0A84FF] to-[#0071E3]',
-      });
-      await seedUserData(user._id);
-    }
+    const user = await User.findOne({ email });
 
     if (!user) {
       return res.status(401).json({ error: 'Email hoặc mật khẩu chưa chính xác.' });
@@ -199,7 +185,6 @@ router.post('/google', requireDb, async (req, res) => {
         avatarUrl: googleProfile.avatarUrl,
         avatarBg: 'from-[#0A84FF] to-[#0071E3]',
       });
-      await seedUserData(user._id);
     } else {
       let dirty = false;
       if (!user.googleId && googleProfile.googleId) {
@@ -294,14 +279,27 @@ router.patch('/profile', requireDb, requireAuth, async (req, res) => {
 
 router.patch('/preferences', requireDb, requireAuth, async (req, res) => {
   try {
-    const allowed = ['darkMode', 'glassOpacity', 'glassBlur', 'bgPresetId', 'customBgUrl'];
+    const allowed = [
+      'darkMode',
+      'glassOpacity',
+      'glassBlur',
+      'bgPresetId',
+      'customBgUrl',
+      'customBgType',
+      'liveBgEffect',
+      'useAvatarTheme',
+    ];
     const update = {};
     for (const key of allowed) {
       if (req.body[key] !== undefined) {
         update[`preferences.${key}`] = req.body[key];
       }
     }
-    const user = await User.findByIdAndUpdate(req.userId, { $set: update }, { new: true });
+    const user = await User.findByIdAndUpdate(
+      req.userId,
+      { $set: update },
+      { returnDocument: 'after' }
+    );
     if (!user) {
       return res.status(404).json({ error: 'Không tìm thấy tài khoản.' });
     }
@@ -309,6 +307,27 @@ router.patch('/preferences', requireDb, requireAuth, async (req, res) => {
     return res.json({ preferences: user.preferences });
   } catch (err) {
     return res.status(500).json({ error: err.message });
+  }
+});
+
+router.post('/mcp-token', requireDb, requireAuth, async (req, res) => {
+  try {
+    const user = await User.findById(req.userId);
+    if (!user) {
+      return res.status(404).json({ error: 'Không tìm thấy tài khoản.' });
+    }
+    const rotate = req.body?.rotate !== false;
+    if (rotate || !user.mcpTokenVersion) {
+      user.mcpTokenVersion = (Number(user.mcpTokenVersion) || 0) + 1;
+      await user.save();
+    }
+    const token = signMcpToken(user._id, user.mcpTokenVersion);
+    return res.json({
+      token,
+      mcpTokenVersion: user.mcpTokenVersion,
+    });
+  } catch (err) {
+    return res.status(500).json({ error: err.message || 'Không thể tạo MCP token.' });
   }
 });
 

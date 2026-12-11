@@ -3,13 +3,15 @@ import dotenv from 'dotenv';
 import express from 'express';
 import cors from 'cors';
 import mongoose from 'mongoose';
+import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { connectDB, isDbConnected } from './config/db.js';
 import authRoutes from './routes/auth.js';
 import workspaceRoutes from './routes/workspace.js';
 import mediaRoutes from './routes/media.js';
-import { verifyAuthToken } from './middleware/auth.js';
+import { requireDb, resolveMcpUser, verifyAuthToken } from './middleware/auth.js';
 import { addSseClient } from './utils/realtime.js';
 import { allowPrivateNetworkAccess } from './utils/privateNetworkCors.js';
+import { createFocusFlowMcpServer } from './mcp/focusflowMcp.js';
 
 dotenv.config();
 dotenv.config({ path: path.resolve(import.meta.dirname, '..', '.env') });
@@ -51,7 +53,16 @@ app.use(
       callback(null, isOriginAllowed(origin, allowedOrigins));
     },
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-    allowedHeaders: ['Content-Type', 'Authorization'],
+    allowedHeaders: [
+      'Content-Type',
+      'Authorization',
+      'x-mcp-token',
+      'x-api-key',
+      'mcp-session-id',
+      'mcp-protocol-version',
+      'last-event-id',
+    ],
+    exposedHeaders: ['mcp-session-id'],
   })
 );
 app.use(express.json({ limit: '10mb' }));
@@ -61,6 +72,7 @@ app.get('/', (req, res) => {
     ok: true,
     service: 'FocusFlow Backend',
     health: '/api/health',
+    mcp: '/mcp',
   });
 });
 
@@ -115,6 +127,46 @@ app.get('/api/stream', (req, res) => {
 app.use('/api/auth', authRoutes);
 app.use('/api/media', mediaRoutes);
 app.use('/api', workspaceRoutes);
+
+async function handleMcpRequest(req, res) {
+  const auth = await resolveMcpUser(req);
+  if (auth.error) {
+    if (auth.status === 401) {
+      res.setHeader('WWW-Authenticate', 'Bearer');
+    }
+    return res.status(auth.status).json({
+      jsonrpc: '2.0',
+      error: { code: -32001, message: auth.error },
+      id: null,
+    });
+  }
+
+  let server;
+  let transport;
+  try {
+    server = createFocusFlowMcpServer(auth.userId);
+    transport = new StreamableHTTPServerTransport({
+      sessionIdGenerator: undefined,
+    });
+    res.on('close', () => {
+      transport?.close().catch(() => {});
+      server?.close().catch(() => {});
+    });
+    await server.connect(transport);
+    await transport.handleRequest(req, res, req.body);
+  } catch (err) {
+    console.error('[FocusFlow MCP] Error handling request:', err);
+    if (!res.headersSent) {
+      res.status(500).json({
+        jsonrpc: '2.0',
+        error: { code: -32603, message: 'Lỗi máy chủ FocusFlow MCP.' },
+        id: null,
+      });
+    }
+  }
+}
+
+app.all(['/mcp', '/api/mcp'], requireDb, handleMcpRequest);
 
 async function start() {
   await connectDB();

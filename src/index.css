@@ -90,6 +90,56 @@
   --apple-spring: cubic-bezier(0.22, 1.12, 0.36, 1);
   --apple-smooth: cubic-bezier(0.22, 1, 0.36, 1);
   --apple-ease: cubic-bezier(0.25, 1, 0.5, 1);
+  --ff-accent: #0071e3;
+  --ff-accent-hover: #0077ed;
+  --ff-accent-text: #005bb5;
+  --ff-accent-soft: rgba(0, 113, 227, 0.14);
+  --ff-accent-border: rgba(0, 113, 227, 0.45);
+}
+
+.theme-root[data-custom-theme="true"] .bg-\[\#0071E3\] {
+  background-color: var(--ff-accent) !important;
+}
+
+.theme-root[data-custom-theme="true"] .hover\:bg-\[\#0077ED\]:hover {
+  background-color: var(--ff-accent-hover) !important;
+}
+
+.theme-root[data-custom-theme="true"] .border-\[\#0071E3\],
+.theme-root[data-custom-theme="true"] .focus-within\:border-\[\#0071E3\]:focus-within {
+  border-color: var(--ff-accent) !important;
+}
+
+.theme-root[data-custom-theme="true"] .text-\[\#0071E3\] {
+  color: var(--ff-accent) !important;
+}
+
+.dark .theme-root[data-custom-theme="true"] .text-\[\#0071E3\] {
+  color: var(--ff-accent-text) !important;
+}
+
+.theme-root[data-custom-theme="true"] .accent-\[\#0071E3\] {
+  accent-color: var(--ff-accent) !important;
+}
+
+.theme-root[data-custom-theme="true"] .ring-\[\#0071E3\] {
+  --tw-ring-color: var(--ff-accent) !important;
+}
+
+.theme-root[data-custom-theme="true"] .ff-accent-bg {
+  background-color: var(--ff-accent) !important;
+}
+
+.theme-root[data-custom-theme="true"] .ff-accent-bg:hover {
+  background-color: var(--ff-accent-hover) !important;
+}
+
+.theme-root[data-custom-theme="true"] .ff-accent-text {
+  color: var(--ff-accent-text) !important;
+}
+
+.theme-root[data-custom-theme="true"] .ff-accent-border {
+  border-color: var(--ff-accent-border) !important;
 }
 
 @keyframes appleBackdropIn {
@@ -503,9 +553,62 @@
   }
 }
 
+/* Floating 3D Feature Cards on Login Screen */
+@keyframes float3dLeft {
+  0%, 100% {
+    transform: perspective(950px) rotateY(13deg) rotateX(4deg) translate3d(0, 0px, 0);
+  }
+  50% {
+    transform: perspective(950px) rotateY(8deg) rotateX(-3deg) translate3d(4px, -11px, 18px);
+  }
+}
+
+@keyframes float3dRight {
+  0%, 100% {
+    transform: perspective(950px) rotateY(-13deg) rotateX(4deg) translate3d(0, 0px, 0);
+  }
+  50% {
+    transform: perspective(950px) rotateY(-8deg) rotateX(-3deg) translate3d(-4px, -11px, 18px);
+  }
+}
+
+.login-float-card {
+  transform-style: preserve-3d;
+  transition: transform 420ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 420ms cubic-bezier(0.22, 1, 0.36, 1), border-color 300ms ease;
+}
+
+.login-float-left {
+  animation: float3dLeft 7.5s ease-in-out infinite;
+}
+
+.login-float-right {
+  animation: float3dRight 8s ease-in-out infinite;
+}
+
+.login-float-card:hover {
+  animation-play-state: paused;
+  transform: perspective(950px) rotateY(0deg) rotateX(0deg) translate3d(0, -6px, 28px) scale(1.03) !important;
+}
+
+@keyframes loginNetworkFlow {
+  0% {
+    stroke-dashoffset: 164;
+  }
+  100% {
+    stroke-dashoffset: 0;
+  }
+}
+
+.login-network-flow {
+  animation: loginNetworkFlow 4.2s linear infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-aurora-1,
   .animate-aurora-2,
+  .login-float-left,
+  .login-float-right,
+  .login-network-flow,
   .animate-apple-backdrop,
   .animate-apple-sheet,
   .animate-apple-fullscreen,
